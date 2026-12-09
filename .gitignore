@@ -5,3 +5,4 @@ _ctx/
 *.tmp
 *.log
 .env*
+plugin/node_modules/

@@ -26,3 +26,22 @@ Key invariants:
   per-chunk compaction cannot corrupt code.
 - Block key = `<pre|body>:<heading path>#<ordinal>`; diffs match on key, compare on hash.
 - Manifest holds hashes only (no text), no timestamps: rebuilding unchanged input is byte-identical.
+
+## Paseo plugin (`plugin/`, Phase 2A)
+
+Thin plugin (`paseo-plugin-sync-ctx`, Paseo `>=0.20.2`) that imports `sync-ctx/core` via `"sync-ctx": "file:.."`; no parsing lives here.
+`index.client.tsx` is a stub until Ticket 2B. `shared/` = zod contracts + settings (imports only `zod`, `@getpaseo/plugin`).
+
+| File | Role |
+|------|------|
+| `plugin/index.server.ts` | Registers settings, RPCs, `syncCtx.watch`, `agent.open.before`, `workspace.archive.after`; cleanup closes watchers. |
+| `plugin/server/service.ts` | list/inspect/toggle/build/agentStatus/watch; `build` writes only a verified in-root `<dir>/_ctx`. |
+| `plugin/server/sources.ts`, `discovery.ts` | Source allowlist: bounded `*.ctx.md` walk (depth 6, 100 files, no links/junctions); shape + discovery gate on every RPC. |
+| `plugin/server/rewriteTx.ts` | Mutex, sha check, `rewriteDirective`, in-memory compile + membership proof, sha re-check, atomic swap. |
+| `plugin/server/hooks.ts` | Pure, fail-open open hook: explicit `sync-ctx.slice` selection only, append-only, size cap, <=200 char notices. |
+| `plugin/server/watcher.ts` | Ref-counted stat-polling hub per canonical root (no directory handles). |
+| `plugin/server/baseline.ts` | In-memory per-agent injected baseline (written only by the hook). |
+| `plugin/server/workspace.ts` | `WorkspaceResolver` seam + SDK resolver. |
+| `plugin/test/` | `node --test` on `.ts` via `register.mjs` (extensionless import resolver). |
+
+Paseo 0.20.2 notes: RPC names must match `^[a-z][a-z0-9._-]*$` (so `sync-ctx.toggle-block-tag`, not camelCase); the open request has no `capabilities` field; workspace descriptors have `archivingAt`, not `archivedAt`.

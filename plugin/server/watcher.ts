@@ -1,0 +1,192 @@
+import { lstatSync } from "node:fs";
+import path from "node:path";
+import { inspectContext } from "sync-ctx/core";
+import { discoverSources, type DiscoveredSource } from "./discovery";
+import { foldKey, realpath } from "./paths";
+
+export type WatchEvent = { type: "changed"; sources: string[]; at: number } | { type: "error"; message: string };
+
+export interface WatcherOptions {
+  /** Poll period. Changes are reported on the first poll after they stop, so this is also the debounce. */
+  intervalMs?: number;
+  /** Test seam; defaults to the bounded discovery walk. */
+  discover?: (root: string) => DiscoveredSource[];
+  now?: () => number;
+}
+
+interface RootWatch {
+  root: string;
+  listeners: Set<(event: WatchEvent) => void>;
+  timer: ReturnType<typeof setInterval>;
+  /** Per source: the files whose stats make up its signature, and that signature. */
+  tracked: Map<string, { deps: string[]; sig: string }>;
+  pending: Set<string>;
+  pendingTicks: number;
+  lastError: string | undefined;
+}
+
+const DEFAULT_INTERVAL_MS = 1500;
+const MAX_DEFER_TICKS = 4;
+
+function statSig(root: string, rel: string): string {
+  try {
+    const st = lstatSync(path.join(root, ...rel.split("/")));
+    return `${st.size}:${st.mtimeMs}`;
+  } catch {
+    return "missing";
+  }
+}
+
+/**
+ * I11/I12: one stat-polling loop per canonical root, shared by every subscriber. It only ever calls readdir/lstat
+ * and closes each call immediately, so it holds no directory handle and never blocks deleting the workspace on
+ * Windows. A source is watched together with its `dependencies` (its `@include`s).
+ */
+export class WatcherHub {
+  private readonly watches = new Map<string, RootWatch>();
+  private readonly intervalMs: number;
+  private readonly discover: (root: string) => DiscoveredSource[];
+  private readonly now: () => number;
+
+  constructor(options: WatcherOptions = {}) {
+    this.intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
+    this.discover = options.discover ?? discoverSources;
+    this.now = options.now ?? Date.now;
+  }
+
+  get rootCount(): number {
+    return this.watches.size;
+  }
+
+  listenerCount(root: string): number {
+    return this.watches.get(this.keyOf(root))?.listeners.size ?? 0;
+  }
+
+  /** Returns an idempotent unsubscribe; the last one for a root stops its polling. */
+  subscribe(root: string, listener: (event: WatchEvent) => void): () => void {
+    const key = this.keyOf(root);
+    let w = this.watches.get(key);
+    if (!w) {
+      w = this.start(root);
+      this.watches.set(key, w);
+    }
+    w.listeners.add(listener);
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      const cur = this.watches.get(key);
+      if (!cur) return;
+      cur.listeners.delete(listener);
+      if (cur.listeners.size === 0) this.stop(key, cur);
+    };
+  }
+
+  closeRoot(root: string): void {
+    const key = this.keyOf(root);
+    const w = this.watches.get(key);
+    if (w) this.stop(key, w);
+  }
+
+  closeAll(): void {
+    for (const [key, w] of [...this.watches]) this.stop(key, w);
+  }
+
+  private keyOf(root: string): string {
+    let canonical = path.resolve(root);
+    try {
+      canonical = realpath(canonical);
+    } catch {
+      // A deleted workspace still maps to the key it was registered under.
+    }
+    return foldKey(canonical);
+  }
+
+  private stop(key: string, w: RootWatch): void {
+    clearInterval(w.timer);
+    w.listeners.clear();
+    this.watches.delete(key);
+  }
+
+  private start(root: string): RootWatch {
+    const w: RootWatch = {
+      root,
+      listeners: new Set(),
+      timer: undefined as unknown as ReturnType<typeof setInterval>,
+      tracked: new Map(),
+      pending: new Set(),
+      pendingTicks: 0,
+      lastError: undefined,
+    };
+    let running = false;
+    const emit = (event: WatchEvent): void => {
+      for (const l of [...w.listeners]) {
+        try {
+          l(event);
+        } catch {
+          // One failing subscriber must not starve the others or stop the loop.
+        }
+      }
+    };
+    const tick = (): void => {
+      if (running) return;
+      running = true;
+      try {
+        const changed = this.scan(w, true);
+        w.lastError = undefined;
+        for (const s of changed) w.pending.add(s);
+        if (changed.length > 0) w.pendingTicks++;
+        // Flush once the files stop changing, or after MAX_DEFER_TICKS of continuous churn.
+        if (w.pending.size > 0 && (changed.length === 0 || w.pendingTicks >= MAX_DEFER_TICKS)) {
+          const sources = [...w.pending].sort();
+          w.pending.clear();
+          w.pendingTicks = 0;
+          emit({ type: "changed", sources, at: this.now() });
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (message !== w.lastError) {
+          w.lastError = message;
+          emit({ type: "error", message });
+        }
+      } finally {
+        running = false;
+      }
+    };
+    try {
+      this.scan(w, false);
+    } catch {
+      // The first poll reports the failure.
+    }
+    w.timer = setInterval(tick, this.intervalMs);
+    w.timer.unref?.();
+    return w;
+  }
+
+  /** Re-lists sources, compares stat signatures, and returns the sources that were added, removed or modified. */
+  private scan(w: RootWatch, report: boolean): string[] {
+    const found = this.discover(w.root);
+    const names = new Set(found.map((f) => f.rel));
+    const changed: string[] = [];
+    for (const rel of [...w.tracked.keys()]) {
+      if (!names.has(rel)) {
+        w.tracked.delete(rel);
+        changed.push(rel);
+      }
+    }
+    for (const { rel, abs } of found) {
+      const prev = w.tracked.get(rel);
+      const sig = (deps: string[]): string => deps.map((d) => statSig(w.root, d)).join("|");
+      if (prev && sig(prev.deps) === prev.sig) continue;
+      let deps = [rel];
+      try {
+        deps = inspectContext(abs, { root: w.root }).dependencies;
+      } catch {
+        // A source that does not parse is still watched by its own stats until it is fixed.
+      }
+      w.tracked.set(rel, { deps, sig: sig(deps) });
+      if (report) changed.push(rel);
+    }
+    return changed;
+  }
+}
