@@ -3,6 +3,27 @@
   "version": "0.2.0",
   "description": "Compile one tagged Markdown source into token-optimized per-subagent context files with manifest and minimal update deltas.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/altiaki257-hue/sync-ctx.git"
+  },
+  "homepage": "https://github.com/altiaki257-hue/sync-ctx#readme",
+  "bugs": {
+    "url": "https://github.com/altiaki257-hue/sync-ctx/issues"
+  },
+  "keywords": [
+    "ai-agents",
+    "multi-agent",
+    "subagents",
+    "context-management",
+    "prompt-caching",
+    "token-optimization",
+    "markdown",
+    "paseo",
+    "paseo-plugin",
+    "cli",
+    "typescript"
+  ],
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -28,7 +49,9 @@
     "dist",
     "LICENSE",
     "README.md",
-    "MAP.md"
+    "MAP.md",
+    "llms.txt",
+    "SECURITY.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",

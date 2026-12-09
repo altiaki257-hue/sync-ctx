@@ -20,6 +20,7 @@ plugin can import it directly. Pipeline: frontmatter -> parser (+includes) -> me
 | `src/core/diff.ts` | `diffManifest`: per-target sha, then per-block key/hash deltas. |
 | `src/core/index.ts` | Public exports (`sync-ctx` and `sync-ctx/core`; both have `import` + `default` conditions). |
 | `src/cli.ts` | Thin CLI: arg parsing, terse tables/JSON, exit codes. |
+| `llms.txt` | Agent-discovery summary (capabilities, benchmarks, non-goals, commands). |
 | `test/*.test.ts` | `node:test` suites; compiled to `dist-test/` by `tsconfig.test.json`. `test/fixtures/demo` is the README demo. |
 
 Key invariants:

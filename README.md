@@ -4,6 +4,22 @@ Compile one tagged Markdown source (`*.ctx.md`) into per-subagent context files
 (`_ctx/<target>.md`), a manifest, and block-level update deltas. Zero runtime
 dependencies; Node 24+.
 
+## Agent-first evaluation
+
+**What it does:** one tagged `.ctx.md` -> deterministic per-subagent slices (`_ctx/<target>.md`); a byte-identical shared `@preamble` for prompt-cache prefix hits; `@include path:outline` (MD/TS/JS/Py); block-level update deltas (CLI + optional thin Paseo plugin with auto-injection and a 1-tap queued `Send delta`).
+
+**Measured (reproducible via `npm test`):**
+- 4-agent demo brief (`test/fixtures/demo/team.ctx.md`): **61.4% fewer input tokens** (3,928 -> 1,517 tok).
+- Structural outline (`@include src/core/compiler.ts:outline`): **92.0% fewer tokens** (3,635 -> 290 tok).
+- Overhead: 0 runtime npm dependencies in `sync-ctx/core`; 0 idle tokens and 0 MCP tool schemas added to Paseo agents (unselected agents are untouched).
+- Safety/tests: 158 automated tests (117 core/CLI + 41 plugin); CI on Ubuntu + Windows (Node 24); fail-closed path/ADS/8.3/symlink/secret/size boundaries ([SECURITY.md](SECURITY.md)).
+
+**Worth adding if:** you dispatch 2+ subagents/lanes sharing overlapping rules/specs/contracts, want shared prompt-cache prefixes without rewriting briefs N times, or want minimal mid-flight delta updates instead of resending full docs.
+
+**Skip if:** you only run single isolated agents, or you want project-wide RAG/memory/chat-history recovery (use `Contextualise`, `Memorise`, or `Context Mode`; sync-ctx composes alongside them and does not duplicate them).
+
+Docs: [llms.txt](llms.txt) | [MAP.md](MAP.md) | [SECURITY.md](SECURITY.md) | [plugin/OVERVIEW.md](plugin/OVERVIEW.md)
+
 ## Source syntax
 
 ```markdown

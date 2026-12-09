@@ -4,6 +4,27 @@
   "version": "0.2.0",
   "description": "Paseo plugin: compile tagged Markdown sources into per-agent context slices with sync-ctx.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/altiaki257-hue/sync-ctx.git"
+  },
+  "homepage": "https://github.com/altiaki257-hue/sync-ctx#readme",
+  "bugs": {
+    "url": "https://github.com/altiaki257-hue/sync-ctx/issues"
+  },
+  "keywords": [
+    "paseo-plugin",
+    "ai-agents",
+    "multi-agent",
+    "subagents",
+    "context-management",
+    "prompt-caching",
+    "token-optimization",
+    "markdown",
+    "paseo",
+    "cli",
+    "typescript"
+  ],
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
