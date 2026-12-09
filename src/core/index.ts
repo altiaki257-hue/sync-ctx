@@ -1,0 +1,30 @@
+export * from './types.js';
+export { TARGET_ID, parseFrontmatter, splitFrontmatter } from './frontmatter.js';
+export {
+  MAX_INCLUDE_BYTES,
+  MAX_INCLUDE_DEPTH,
+  findHeadingSlice,
+  isSecretPath,
+  parseIncludeSpec,
+  resolveInclude,
+  resolveSafePath,
+} from './includes.js';
+export { levelsMatch, parseBody, parseExpr, resolveMembership } from './parser.js';
+export type { Chunk, Expr, HeadingNode, Membership, ParsedDoc } from './parser.js';
+export { DEDUP_MIN_CHARS, compactMarkdown, estimateTokens, renderTarget, sha256 } from './optimize.js';
+export { FenceTracker, parseHeading, slugify } from './markdown.js';
+export {
+  CACHE_MIN_TOKENS,
+  MANIFEST_FILE,
+  buildContext,
+  compileContext,
+  createManifest,
+  defaultOutDir,
+  headerLine,
+  readManifest,
+  renameWithRetry,
+  writeFileAtomic,
+} from './compiler.js';
+export type { BuildResult } from './compiler.js';
+export { diffManifest } from './diff.js';
+export type { BlockDelta, DiffResult, TargetDelta, TargetStatus } from './diff.js';

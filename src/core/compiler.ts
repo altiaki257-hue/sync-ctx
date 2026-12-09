@@ -1,0 +1,259 @@
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import path from 'node:path';
+import {
+  SyncCtxError,
+  type BuildOptions,
+  type CompileOptions,
+  type CompileResult,
+  type Diagnostic,
+  type Manifest,
+  type TargetOutput,
+} from './types.js';
+import { parseFrontmatter, splitFrontmatter } from './frontmatter.js';
+import { MAX_INCLUDE_BYTES, MAX_INCLUDE_DEPTH, escapesRoot, toPosix } from './includes.js';
+import { normalizeNewlines } from './markdown.js';
+import { parseBody, resolveMembership } from './parser.js';
+import { commonLeadingPieces, estimateTokens, renderTarget, sha256 } from './optimize.js';
+import { diffManifest, type DiffResult } from './diff.js';
+
+export const CACHE_MIN_TOKENS = 1024;
+export const MANIFEST_FILE = 'manifest.json';
+
+const round = (n: number, digits: number): number => Math.round(n * 10 ** digits) / 10 ** digits;
+
+function realOrFail(p: string, what: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    throw new SyncCtxError('NOT_FOUND', `${what} not found: ${p}`);
+  }
+}
+
+export function headerLine(target: string, sha: string, source: string): string {
+  return `<!-- sync-ctx: target=${target} sha=${sha.slice(0, 12)} src=${source} -->`;
+}
+
+/** Pure in-memory compile; throws SyncCtxError (with file:line) on any validation failure. */
+export function compileContext(sourcePath: string, options: CompileOptions = {}): CompileResult {
+  const tokenizer = options.tokenizer ?? estimateTokens;
+  const cacheMin = options.cacheMinTokens ?? CACHE_MIN_TOKENS;
+  const abs = path.resolve(sourcePath);
+  const rootReal = realOrFail(path.resolve(options.root ?? path.dirname(abs)), 'root');
+  const srcReal = realOrFail(abs, 'source');
+  const relRaw = path.relative(rootReal, srcReal);
+  if (escapesRoot(relRaw)) throw new SyncCtxError('SOURCE_OUTSIDE_ROOT', `source is outside root ${rootReal}`, toPosix(abs));
+  const file = toPosix(relRaw);
+  const st = statSync(srcReal);
+  if (!st.isFile()) throw new SyncCtxError('NOT_FILE', 'source is not a regular file', file);
+  if (st.size > MAX_INCLUDE_BYTES) throw new SyncCtxError('TOO_LARGE', `source exceeds ${MAX_INCLUDE_BYTES} bytes`, file);
+
+  const text = normalizeNewlines(readFileSync(srcReal, 'utf8'));
+  const { fmLines, body, bodyStartLine } = splitFrontmatter(text, file);
+  const fm = parseFrontmatter(fmLines, file);
+  const doc = parseBody(body, bodyStartLine, fm, {
+    file,
+    dir: path.dirname(srcReal),
+    sourceKey: file,
+    include: { rootReal, maxDepth: MAX_INCLUDE_DEPTH, maxBytes: MAX_INCLUDE_BYTES },
+  });
+  const members = resolveMembership(doc, fm);
+  const compact = options.compact ?? fm.compact;
+  const header = options.header ?? fm.header;
+
+  const rendered = fm.targets.map((t) => renderTarget(doc, members.get(t)!, fm.untagged === 'all', { compact, tokenizer }));
+  const targets: TargetOutput[] = fm.targets.map((target, i) => {
+    const r = rendered[i]!;
+    const pre = r.preamble.join('\n\n');
+    const bodyText = r.body.join('\n\n');
+    const sha = sha256([pre, bodyText].filter(Boolean).join('\n\n'));
+    // The header sits after the preamble so targets sharing a preamble keep a byte-identical cacheable prefix.
+    const parts = [pre, header ? headerLine(target, sha, file) : '', bodyText].filter(Boolean);
+    const content = parts.length ? `${parts.join('\n\n')}\n` : '';
+    let shared = 0;
+    rendered.forEach((other, j) => {
+      if (j !== i) shared = Math.max(shared, commonLeadingPieces(r.preamble, other.preamble));
+    });
+    const tokens = tokenizer(content);
+    const sharedPrefixTokens = shared ? tokenizer(r.preamble.slice(0, shared).join('\n\n')) : 0;
+    const out: TargetOutput = {
+      target,
+      file: `${target}.md`,
+      content,
+      sha,
+      tokens,
+      blocks: r.blocks,
+      sharedPrefixTokens,
+      cachePrefixRatio: tokens ? round(sharedPrefixTokens / tokens, 3) : 0,
+      cacheEligible: sharedPrefixTokens >= cacheMin,
+      dedupedBlocks: r.dedupedBlocks,
+    };
+    const budget = fm.budgets.targets[target] ?? fm.budgets.default;
+    if (budget) out.budget = budget;
+    return out;
+  });
+
+  const warnings: Diagnostic[] = [];
+  const errors: Diagnostic[] = [];
+  for (const o of targets) {
+    const b = o.budget;
+    if (b?.hard !== undefined && o.tokens > b.hard) {
+      const d = { code: 'BUDGET_HARD', target: o.target, line: b.line, message: `${o.target}: ${o.tokens} tokens exceeds hard budget ${b.hard}` } as Diagnostic;
+      (options.relaxBudgets ? warnings : errors).push(d);
+    } else if (b?.soft !== undefined && o.tokens > b.soft) {
+      warnings.push({ code: 'BUDGET_SOFT', target: o.target, line: b.line, message: `${o.target}: ${o.tokens} tokens exceeds soft budget ${b.soft}` } as Diagnostic);
+    }
+    if (o.blocks.length === 0) warnings.push({ code: 'EMPTY_TARGET', target: o.target, message: `${o.target}: receives no content` });
+  }
+  if (options.strict) errors.push(...warnings.splice(0));
+  if (errors.length) {
+    const first = errors[0]!;
+    throw new SyncCtxError(first.code, errors.map((e) => e.message).join('; '), file, first.line);
+  }
+
+  const includeDelta = doc.includes.reduce((s, u) => s + tokenizer(u.lines.join('\n')) - tokenizer(u.directive), 0);
+  const masterTokens = tokenizer(text) + includeDelta;
+  const totalTokens = targets.reduce((s, t) => s + t.tokens, 0);
+  const baseline = masterTokens * targets.length;
+  const sharedSum = targets.reduce((s, t) => s + t.sharedPrefixTokens, 0);
+  return {
+    sourcePath: srcReal,
+    source: file,
+    root: rootReal,
+    sourceSha: sha256(text),
+    frontmatter: fm,
+    targets,
+    stats: {
+      targets: targets.length,
+      masterTokens,
+      totalTokens,
+      tokensSaved: baseline - totalTokens,
+      savingsPct: baseline ? round(((baseline - totalTokens) / baseline) * 100, 1) : 0,
+      sharedPrefixTokens: Math.max(0, ...targets.map((t) => t.sharedPrefixTokens)),
+      cachePrefixRatio: totalTokens ? round(sharedSum / totalTokens, 3) : 0,
+      cacheEligible: targets.some((t) => t.cacheEligible),
+      dedupedBlocks: targets.reduce((s, t) => s + t.dedupedBlocks, 0),
+      untaggedLines: doc.untaggedLines,
+    },
+    warnings,
+  };
+}
+
+export function createManifest(result: CompileResult): Manifest {
+  const targets: Manifest['targets'] = {};
+  for (const t of result.targets) {
+    targets[t.target] = {
+      file: t.file,
+      sha: t.sha,
+      tokens: t.tokens,
+      blocks: t.blocks.map(({ key, hash, tokens }) => ({ key, hash, tokens })),
+    };
+  }
+  return { version: 1, source: result.source, sourceSha: result.sourceSha, targets, stats: result.stats };
+}
+
+export function defaultOutDir(sourcePath: string): string {
+  return path.join(path.dirname(path.resolve(sourcePath)), '_ctx');
+}
+
+/** Reads `<outDir>/manifest.json`; null when absent or not a valid v1 manifest. */
+export function readManifest(outDir: string): Manifest | null {
+  const file = path.join(outDir, MANIFEST_FILE);
+  if (!existsSync(file)) return null;
+  try {
+    const m = JSON.parse(readFileSync(file, 'utf8')) as Manifest;
+    return m && m.version === 1 && typeof m.targets === 'object' && m.targets !== null ? m : null;
+  } catch {
+    return null;
+  }
+}
+
+const RETRYABLE = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const sleepSync = (ms: number): void => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+/** Windows briefly locks files held by AV scanners/indexers; retry rename on EPERM/EBUSY/EACCES. */
+export function renameWithRetry(from: string, to: string, rename: (a: string, b: string) => void = renameSync, attempts = 8): void {
+  for (let i = 0; ; i++) {
+    try {
+      rename(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? '';
+      if (!RETRYABLE.has(code) || i >= attempts - 1) throw err;
+      sleepSync(10 * (i + 1));
+    }
+  }
+}
+
+export function writeFileAtomic(file: string, data: string): void {
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
+  try {
+    const fd = openSync(tmp, 'wx');
+    try {
+      writeSync(fd, data);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameWithRetry(tmp, file);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // tmp may never have been created
+    }
+    throw err;
+  }
+}
+
+export interface BuildResult {
+  compiled: CompileResult;
+  outDir: string;
+  manifestPath: string;
+  written: string[];
+  unchanged: string[];
+  removed: string[];
+  diff: DiffResult;
+}
+
+// Stale-cleanup only deletes names a target could have produced, so a tampered manifest cannot delete arbitrary files.
+const TARGET_FILE = /^[a-z0-9][a-z0-9_-]*\.md$/;
+
+/** Compiles, then atomically writes `<target>.md` files and finally `manifest.json`. Validation errors write nothing. */
+export function buildContext(sourcePath: string, options: BuildOptions = {}): BuildResult {
+  const compiled = compileContext(sourcePath, options);
+  const outDir = path.resolve(options.outDir ?? defaultOutDir(sourcePath));
+  const prev = readManifest(outDir);
+  const diff = diffManifest(prev, compiled, options.tokenizer);
+  mkdirSync(outDir, { recursive: true });
+
+  const written: string[] = [];
+  const unchanged: string[] = [];
+  for (const t of compiled.targets) {
+    const file = path.join(outDir, t.file);
+    if (existsSync(file) && readFileSync(file, 'utf8') === t.content) {
+      unchanged.push(t.target);
+      continue;
+    }
+    writeFileAtomic(file, t.content);
+    written.push(t.target);
+  }
+
+  const removed: string[] = [];
+  const current = new Set(compiled.targets.map((t) => t.file));
+  for (const [name, entry] of Object.entries(prev?.targets ?? {})) {
+    const f = entry?.file;
+    if (typeof f !== 'string' || !TARGET_FILE.test(f) || current.has(f)) continue;
+    const stale = path.join(outDir, f);
+    if (existsSync(stale)) {
+      unlinkSync(stale);
+      removed.push(name);
+    }
+  }
+
+  const manifestPath = path.join(outDir, MANIFEST_FILE);
+  writeFileAtomic(manifestPath, `${JSON.stringify(createManifest(compiled))}\n`);
+  return { compiled, outDir, manifestPath, written, unchanged, removed, diff };
+}
