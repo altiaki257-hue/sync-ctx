@@ -1,5 +1,5 @@
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentStatusRpc, inspectRpc, listRpc, watchSubscription } from "../shared/contracts";
 import { queryKeys } from "./format";
 
@@ -31,6 +31,7 @@ export function useAgentStatus(workspaceId: string, agentId: string, detail: boo
     queryFn: () => status({ workspaceId, agentId, ...(detail ? { detail: true } : {}) }),
     staleTime: 10_000,
     retry: false,
+    placeholderData: keepPreviousData,
   });
 }
 

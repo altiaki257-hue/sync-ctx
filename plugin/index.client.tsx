@@ -5,6 +5,15 @@ import { createPill } from "./client/pill";
 import { createVisibleRegistry } from "./client/registry";
 import { SettingsScreen } from "./client/settings";
 
+// Command callbacks run outside React, so there is no toast; an unavailable workspace just means nothing to open.
+function openPanel(layout: { open(params: { panelId: string }): unknown }) {
+  try {
+    layout.open({ panelId: PANEL_ID });
+  } catch {
+    // PluginWorkspaceUnavailableError: the workspace closed before the command ran.
+  }
+}
+
 export default function contribute(client: PluginClientContext) {
   const registry = createVisibleRegistry();
   const removers = [
@@ -16,7 +25,7 @@ export default function contribute(client: PluginClientContext) {
       keywords: ["sync-ctx", "context", "slice", "ctx.md"],
       context: "workspace",
       onSelect({ workspaceLayout }) {
-        workspaceLayout.open({ panelId: PANEL_ID });
+        openPanel(workspaceLayout);
       },
     }),
     // One workspace-context command: it is offered in drafts and agent composers alike, while a second
@@ -27,7 +36,7 @@ export default function contribute(client: PluginClientContext) {
       argumentHint: "",
       context: "workspace",
       onSubmit({ workspaceLayout }) {
-        workspaceLayout.open({ panelId: PANEL_ID });
+        openPanel(workspaceLayout);
       },
     }),
     client.addComposerItem({ id: "sync-ctx-slice", Component: createSlicePicker(client, registry) }),

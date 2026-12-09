@@ -13,4 +13,6 @@
 
 **Consequence of the copy.** Changes to the root library do not reach the plugin until `npm run build` at the root and `npm install` in `plugin/` are re-run. Plugin `typecheck` and `test` build the core first but use the root build, not the copy.
 
+**Polish resolved (2D, owner-approved 2026-12-10).** Slice picker shows an error toast when the metadata write fails; the settings draft resets when the revision changes; the pill keeps its previous status while a new revision loads; the Command Center and `/sync-ctx` open handlers no longer throw if the workspace is unavailable; `build` maps raw fs errors to typed errors without host paths.
+
 **Remaining non-blocking polish (from 2A/2B reviews).** The client UI has had no live visual check in the Paseo app. Panel styling and copy can be tightened. The baseline store is bounded but in-memory only, so freshness shows as unknown after a daemon restart.

@@ -1,6 +1,6 @@
 import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Loading, SettingsAction, SettingsCard, SettingsInput, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { MAX_INJECT_BYTES, MIN_INJECT_BYTES, syncCtxSettings } from "../shared/settings";
 import { parseInjectBytes } from "./format";
@@ -10,6 +10,11 @@ type Draft = string | null;
 export function SettingsScreen({ theme }: PluginSurfaceProps) {
   const settings = useSettings(syncCtxSettings);
   const [draft, setDraft] = useState<Draft>(null);
+  const revisionNow = settings.status === "ready" ? settings.revision : null;
+  // The input is keyed by revision and remounts with the saved value, so a draft typed before the revision changed is stale.
+  useEffect(() => {
+    setDraft(null);
+  }, [revisionNow]);
   if (settings.status === "loading") return <Loading />;
   if (settings.status !== "ready") {
     return (

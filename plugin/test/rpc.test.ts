@@ -156,3 +156,19 @@ test("A9 baseline: unknown -> fresh -> stale with block deltas -> new store unkn
     f.cleanup();
   }
 });
+
+test("build maps raw fs failures to typed errors without absolute host paths", async () => {
+  const f = makeWorkspace();
+  try {
+    // A regular file where the `_ctx` directory belongs makes the out-dir setup fail with a raw errno error.
+    writeFileSync(path.join(f.root, "docs", "_ctx"), "not a directory");
+    const svc = new SyncCtxService();
+    await assert.rejects(svc.build(f.resolver, { workspaceId: "ws1", source: "docs/team.ctx.md" }), (e: unknown) => {
+      assert.ok(e instanceof PluginRpcError, String(e));
+      assert.ok(!e.message.includes(f.root), e.message);
+      return true;
+    });
+  } finally {
+    f.cleanup();
+  }
+});

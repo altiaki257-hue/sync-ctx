@@ -5,7 +5,7 @@ import { SyncCtxError, buildContext, compileContext, diffManifest, type CompileR
 import type { agentStatusRpc, buildRpc, inspectRpc, listRpc, toggleBlockTagRpc } from "../shared/contracts";
 import { BaselineStore } from "./baseline";
 import { discoverSources } from "./discovery";
-import { PluginRpcError, errnoCode } from "./errors";
+import { PluginRpcError, errnoCode, fsFailure } from "./errors";
 import { inspectText, sha12 } from "./inspectView";
 import { KeyedMutex } from "./mutex";
 import { foldKey, isInside, realpath, toPosix } from "./paths";
@@ -119,8 +119,8 @@ export class SyncCtxService {
     const root = await resolveWorkspaceRoot(resolver, input.workspaceId);
     const src = resolveSource(root, input.source);
     return this.mutex.run(src.abs, () => {
-      const outDir = prepareOutDir(root, src.abs);
       try {
+        const outDir = prepareOutDir(root, src.abs);
         const r = buildContext(src.abs, { root, outDir });
         return {
           outRelDir: toPosix(path.relative(root, outDir)),
@@ -133,7 +133,7 @@ export class SyncCtxService {
       } catch (err) {
         if (err instanceof SyncCtxError) throw new PluginRpcError("COMPILE_ERROR", err.message, err.code);
         if (errnoCode(err) === "EBUSY" || errnoCode(err) === "EPERM") throw new PluginRpcError("BUSY", "a file is locked by another process");
-        throw err;
+        throw fsFailure(err, input.source);
       }
     });
   }
