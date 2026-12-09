@@ -6,7 +6,7 @@ Send delta: when an agent's slice has changed since it was injected, the compose
 
 `@include` outlines: in a `*.ctx.md` source, `@include path:outline` includes a short structural outline of a file (headings of Markdown files, exports of TypeScript and JavaScript files, definitions of Python files, with line numbers) instead of the whole file. The outline is typically 100 to 250 tokens.
 
-Setup: the plugin needs Paseo 0.20.2 or later and has been tested on Windows only. It needs no accounts, tokens or external services. Two settings are available:
+Setup: the plugin needs Paseo 0.20.2 or later and has been tested on Windows only. It needs no accounts, tokens or external services. Installing from Git runs a locked `npm ci` and a TypeScript build of the bundled `sync-ctx/core` package, then installs production dependencies only. Two settings are available:
 
 - Inject selected slices (default on). When off, no agent receives a slice.
 - Maximum injected size (default 128 KiB, range 4 KiB to 512 KiB). A slice larger than this is not injected.

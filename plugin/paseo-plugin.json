@@ -3,6 +3,11 @@
   "name": "Context Slicer (sync-ctx)",
   "description": "Compile one tagged Markdown source into per-subagent slices with cache-prefix optimization, block-level tag toggles, and queued delta updates.",
   "media": [],
+  "build": [
+    ["npm", "--prefix", "..", "ci", "--ignore-scripts"],
+    ["npm", "--prefix", "..", "run", "build"],
+    ["npm", "ci", "--omit=dev", "--ignore-scripts"]
+  ],
   "requirements": {
     "paseo": ">=0.20.2"
   }

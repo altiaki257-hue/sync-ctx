@@ -105,7 +105,15 @@ picker and a composer pill. The pill shows when an agent's slice is stale and of
 its running turn. See [`plugin/OVERVIEW.md`](plugin/OVERVIEW.md) and
 [`SECURITY.md`](SECURITY.md).
 
-Fresh clone setup:
+One-command install:
+
+```text
+paseo plugin add github:altiaki257-hue/sync-ctx:plugin
+npm install -g github:altiaki257-hue/sync-ctx          # CLI
+npx github:altiaki257-hue/sync-ctx stats <file>        # CLI without installing
+```
+
+Local clone setup (contributors):
 
 ```text
 npm install && npm run build

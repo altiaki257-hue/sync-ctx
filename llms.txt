@@ -21,6 +21,10 @@
 - Not useful for a single isolated agent with no shared context.
 - Estimates tokens heuristically; it is not a tokenizer.
 
+## Install
+- Paseo plugin: `paseo plugin add github:altiaki257-hue/sync-ctx:plugin`
+- CLI: `npm install -g github:altiaki257-hue/sync-ctx` or `npx github:altiaki257-hue/sync-ctx stats <file>`
+
 ## Commands
 - `sync-ctx build team.ctx.md` writes `_ctx/<target>.md` + `manifest.json`
 - `sync-ctx check team.ctx.md --strict` validates; reports fresh/stale
