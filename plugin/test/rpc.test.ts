@@ -146,6 +146,9 @@ test("A9 baseline: unknown -> fresh -> stale with block deltas -> new store unkn
     assert.equal(stale.status, "stale");
     assert.equal(stale.changedBlocks, 1);
     assert.ok((stale.deltaTokens ?? 0) > 0);
+    assert.deepEqual(stale.blocks?.modified.map((b) => [b.key, b.text]), [["body:Alpha#0", undefined]]);
+    const detailed = agentStatusRpc.output.parse(await svc.agentStatus(f.resolver, { ...q, detail: true }));
+    assert.match(detailed.blocks?.modified[0]?.text ?? "", /alpha changed/);
     assert.deepEqual(await new SyncCtxService().agentStatus(f.resolver, q), { status: "unknown" });
     assert.ok(existsSync(f.src));
     mkdirSync(path.join(f.root, "x"), { recursive: true });

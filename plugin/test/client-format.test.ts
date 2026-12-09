@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { budgetState, cacheLabel, chipState, deltaText, formatTokens, lineRange, parseInjectBytes, parseSliceValue, pillLabel, sliceOptions, toggleIntent } from "../client/format";
+import { createVisibleRegistry, resolveWorkspace } from "../client/registry";
+
+test("formatTokens / lineRange", () => {
+  assert.deepEqual([0, 999, 1000, 1250, 9999, 12_400].map(formatTokens), ["0", "999", "1k", "1.3k", "10k", "12k"]);
+  assert.equal(lineRange({ openLine: 12, endLine: 28 }), "L12–L28");
+  assert.equal(lineRange({ openLine: 4, endLine: 4 }), "L4");
+});
+
+test("chips read membership from server targets; a press flips it", () => {
+  // Inherited member: in targets without being named on the line.
+  const d = { targets: ["a", "b"], pos: ["a"], neg: ["c"] };
+  assert.deepEqual(chipState(d, "b"), { member: true, explicit: false, excluded: false });
+  assert.deepEqual(chipState(d, "c"), { member: false, explicit: false, excluded: true });
+  assert.equal(toggleIntent(d, "a"), false);
+  assert.equal(toggleIntent(d, "c"), true);
+});
+
+test("slice values split on the last #, like the open hook", () => {
+  assert.deepEqual(parseSliceValue("docs/a#b.ctx.md#coder"), { source: "docs/a#b.ctx.md", target: "coder", value: "docs/a#b.ctx.md#coder" });
+  for (const bad of ["", "#x", "docs/a.ctx.md#", 3, null]) assert.equal(parseSliceValue(bad), null);
+});
+
+test("sliceOptions: None first, per-target tokens, errored sources skipped, unknown current kept", () => {
+  const list = {
+    sources: [
+      { relPath: "a.ctx.md", targets: ["x", "y"], targetTokens: { x: 1200, y: 40 }, totalTokens: 1240, savingsPct: 10, sharedPrefixTokens: 0, cacheEligible: false },
+      { relPath: "bad.ctx.md", targets: [], totalTokens: 0, savingsPct: 0, sharedPrefixTokens: 0, cacheEligible: false, error: "E" },
+    ],
+  };
+  const opts = sliceOptions(list, "gone.ctx.md#z");
+  assert.deepEqual(opts.map((o) => [o.value, o.description]), [["", "Inject nothing"], ["a.ctx.md#x", "1.2k tok"], ["a.ctx.md#y", "40 tok"], ["gone.ctx.md#z", "Not found in this workspace"]]);
+});
+
+test("pillLabel covers every status and pending selections", () => {
+  const base = { source: "a.ctx.md", target: "x" };
+  assert.equal(pillLabel({ status: "none" }, null), null);
+  assert.equal(pillLabel({ status: "unknown" }, undefined), null);
+  assert.equal(pillLabel(undefined, null), null);
+  assert.equal(pillLabel({ status: "fresh", ...base, tokens: 1500 }, "a.ctx.md#x"), "x · 1.5k tok");
+  assert.equal(pillLabel({ status: "stale", ...base, deltaTokens: 42 }, "a.ctx.md#x"), "x · stale (+42 tok)");
+  assert.equal(pillLabel({ status: "error", ...base, notice: "n" }, "a.ctx.md#x"), "x · slice error");
+  assert.equal(pillLabel({ status: "busy", ...base }, "a.ctx.md#x"), "x · busy");
+  assert.equal(pillLabel({ status: "unknown" }, "a.ctx.md#y"), "y · applies next open");
+  assert.equal(pillLabel({ status: "fresh", ...base, tokens: 1 }, "a.ctx.md#y"), "y · applies next open");
+  assert.equal(pillLabel({ status: "fresh", ...base, tokens: 1 }, null), "x · removed next open");
+});
+
+test("deltaText lists added/changed/removed blocks with their text", () => {
+  const s = {
+    status: "stale" as const,
+    source: "a.ctx.md",
+    target: "x",
+    injectedSha: "111",
+    currentSha: "222",
+    blocks: { added: [{ key: "body:New#0", tokens: 3, text: "new text\n" }], modified: [{ key: "body:Alpha#0", tokens: 2, text: "alpha changed" }], removed: ["body:Old#0"] },
+  };
+  assert.equal(
+    deltaText(s),
+    "[sync-ctx] a.ctx.md#x changed since it was injected (111 -> 222).\n\n## Added: body:New#0\nnew text\n\n## Changed: body:Alpha#0\nalpha changed\n\n## Removed: body:Old#0\n",
+  );
+  assert.equal(deltaText({ status: "fresh" }), "");
+});
+
+test("budget, cache and inject-size helpers", () => {
+  assert.deepEqual(budgetState({ tokens: 120, budget: { soft: 100, hard: 200 } }), { label: "over soft 100", tone: "warn" });
+  assert.deepEqual(budgetState({ tokens: 250, budget: { hard: 200 } }), { label: "over hard 200", tone: "over" });
+  assert.equal(budgetState({ tokens: 1 }), null);
+  assert.equal(cacheLabel({ sharedPrefixTokens: 800, cacheEligible: false }), "800 shared · below 1024 min");
+  assert.deepEqual(parseInjectBytes(" 8192 "), { value: 8192 });
+  assert.ok("error" in parseInjectBytes("12.5"));
+  assert.ok("error" in parseInjectBytes("100"));
+});
+
+test("registry: ref-counted entries; composer workspace by identity, else a single visible workspace", () => {
+  const r = createVisibleRegistry();
+  const off1 = r.register({ workspaceId: "w1", agentId: "a1" });
+  const off2 = r.register({ workspaceId: "w1", agentId: "a1" });
+  r.register({ workspaceId: "w2", agentId: "a2" });
+  assert.equal(r.snapshot().length, 2);
+  off1();
+  off1();
+  assert.equal(r.snapshot().length, 2);
+  const mine = {};
+  assert.equal(resolveWorkspace(r.snapshot(), mine, (id) => (id === "a2" ? [mine] : [])), "w2");
+  assert.equal(resolveWorkspace(r.snapshot(), {}, () => []), null);
+  off2();
+  assert.equal(resolveWorkspace(r.snapshot(), {}, () => []), "w2");
+});

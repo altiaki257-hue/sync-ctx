@@ -30,3 +30,25 @@ test("A10 boundary: no forked parsing, no React in server, shared imports only z
   const rootCode = readdirSync(plugin).filter((n) => /\.(ts|tsx|js|mjs)$/.test(n));
   assert.deepEqual(rootCode.sort(), ["index.client.tsx", "index.server.ts"]);
 });
+
+const CLIENT_ALLOWED = new Set(["@getpaseo/plugin", "@getpaseo/plugin/client", "@getpaseo/plugin/client/ui", "react", "react-native", "@tanstack/react-query", "zod"]);
+const clientFiles = () => [...files("client").filter((p) => /\.tsx?$/.test(p)), "index.client.tsx"];
+
+test("A10 client boundary: only the Paseo client allowlist, ../shared and sibling client modules", () => {
+  for (const p of clientFiles()) {
+    const inClient = p !== "index.client.tsx";
+    for (const spec of importsOf(read(p))) {
+      const ok = CLIENT_ALLOWED.has(spec) || (inClient ? /^\.\.\/shared\/[\w-]+$|^\.\/[\w-]+$/.test(spec) : /^\.\/(client|shared)\/[\w-]+$/.test(spec));
+      assert.ok(ok, `${p} imports ${spec}`);
+    }
+  }
+});
+
+test("A10 client boundary: no DOM globals, HTML tags, className or onClick", () => {
+  // Same pattern as the manual audit; `<[a-z]+[ >]` catches lowercase JSX intrinsics such as <div>.
+  const dom = /document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onClick=/;
+  for (const p of clientFiles()) {
+    const lines = stripComments(read(p)).split("\n");
+    lines.forEach((line, i) => assert.ok(!dom.test(line), `${p}:${i + 1}: ${line.trim()}`));
+  }
+});

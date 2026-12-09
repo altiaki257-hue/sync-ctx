@@ -30,7 +30,7 @@ Key invariants:
 ## Paseo plugin (`plugin/`, Phase 2A)
 
 Thin plugin (`paseo-plugin-sync-ctx`, Paseo `>=0.20.2`) that imports `sync-ctx/core` via `"sync-ctx": "file:.."`; no parsing lives here.
-`index.client.tsx` is a stub until Ticket 2B. `shared/` = zod contracts + settings (imports only `zod`, `@getpaseo/plugin`).
+`index.client.tsx` registers the 2B client UI (React Native + `@getpaseo/plugin/client/ui` only). `shared/` = zod contracts + settings (imports only `zod`, `@getpaseo/plugin`).
 
 | File | Role |
 |------|------|
@@ -42,6 +42,12 @@ Thin plugin (`paseo-plugin-sync-ctx`, Paseo `>=0.20.2`) that imports `sync-ctx/c
 | `plugin/server/watcher.ts` | Ref-counted stat-polling hub per canonical root (no directory handles). |
 | `plugin/server/baseline.ts` | In-memory per-agent injected baseline (written only by the hook). |
 | `plugin/server/workspace.ts` | `WorkspaceResolver` seam + SDK resolver. |
+| `plugin/index.client.tsx` | Registers the Explorer panel `sync-ctx`, Command Center item, `/sync-ctx`, composer slice picker, composer pill, settings screen. |
+| `plugin/client/format.ts` | Pure helpers (query keys, token/line/pill labels, slice options, chip state from server `targets`/`pos`/`neg`, delta text, budget/cache labels); unit-tested. |
+| `plugin/client/registry.ts` | Visible-surface registry: resolves a composer item's workspace (0.20.2 composers carry no ids) by composer identity, else a single visible workspace. |
+| `plugin/client/data.ts` | TanStack Query hooks over the RPCs; `sync-ctx.watch` invalidates every `["sync-ctx", ws]` query. |
+| `plugin/client/panel.tsx`, `blocks.tsx`, `preview.tsx` | Context Slicer panel: split when wide (>=640px measured), Blocks/Preview toggle when compact; server-confirmed tag toggles (stale -> refetch + banner); Build `_ctx/`. |
+| `plugin/client/composer.tsx`, `pill.tsx`, `settings.tsx`, `atoms.tsx`, `styles.ts` | Slice `Select`, status pill + popover (copy delta, open panel), settings screen, themed RN atoms. |
 | `plugin/test/` | `node --test` on `.ts` via `register.mjs` (extensionless import resolver). |
 
 Paseo 0.20.2 notes: RPC names must match `^[a-z][a-z0-9._-]*$` (so `sync-ctx.toggle-block-tag`, not camelCase); the open request has no `capabilities` field; workspace descriptors have `archivingAt`, not `archivedAt`.

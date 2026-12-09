@@ -86,6 +86,7 @@ export const listRpc = defineRpc({
       z.object({
         relPath: z.string(),
         targets: z.array(z.string()),
+        targetTokens: z.record(z.string(), z.number()).optional(),
         totalTokens: z.number(),
         savingsPct: z.number(),
         sharedPrefixTokens: z.number(),
@@ -132,9 +133,12 @@ export const buildRpc = defineRpc({
   }),
 });
 
+const changedBlock = z.object({ key: z.string(), tokens: z.number(), text: z.string().optional() });
+
 export const agentStatusRpc = defineRpc({
   name: "sync-ctx.agent-status",
-  input: z.object({ workspaceId, agentId: z.string().min(1).max(256) }),
+  // `detail` adds block texts to `blocks` (for copying the delta); without it only keys and token counts travel.
+  input: z.object({ workspaceId, agentId: z.string().min(1).max(256), detail: z.boolean().optional() }),
   output: z.object({
     status: z.enum(["none", "unknown", "fresh", "stale", "error", "busy"]),
     source: z.string().optional(),
@@ -144,6 +148,13 @@ export const agentStatusRpc = defineRpc({
     currentSha: z.string().optional(),
     deltaTokens: z.number().optional(),
     changedBlocks: z.number().optional(),
+    blocks: z
+      .object({
+        added: z.array(changedBlock),
+        modified: z.array(changedBlock),
+        removed: z.array(z.string()),
+      })
+      .optional(),
     notice: z.string().optional(),
   }),
 });

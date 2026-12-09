@@ -1,6 +1,40 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { createSlicePicker } from "./client/composer";
+import { createPanel, PANEL_ID } from "./client/panel";
+import { createPill } from "./client/pill";
+import { createVisibleRegistry } from "./client/registry";
+import { SettingsScreen } from "./client/settings";
 
-// Placeholder: the screens and composer controls arrive with Ticket 2B.
-export default function contribute(_client: PluginClientContext) {
-  return () => {};
+export default function contribute(client: PluginClientContext) {
+  const registry = createVisibleRegistry();
+  const removers = [
+    client.addWorkspacePanel({ id: PANEL_ID, title: "Context Slicer", icon: "Layers", locations: ["explorer"], Component: createPanel(registry) }),
+    client.addCommandCenterItem({
+      id: "open-sync-ctx",
+      title: "Open Context Slicer",
+      icon: "Layers",
+      keywords: ["sync-ctx", "context", "slice", "ctx.md"],
+      context: "workspace",
+      onSelect({ workspaceLayout }) {
+        workspaceLayout.open({ panelId: PANEL_ID });
+      },
+    }),
+    // One workspace-context command: it is offered in drafts and agent composers alike, while a second
+    // registration under the same name would collide.
+    client.addSlashCommand({
+      name: "sync-ctx",
+      description: "Open the Context Slicer",
+      argumentHint: "",
+      context: "workspace",
+      onSubmit({ workspaceLayout }) {
+        workspaceLayout.open({ panelId: PANEL_ID });
+      },
+    }),
+    client.addComposerItem({ id: "sync-ctx-slice", Component: createSlicePicker(client, registry) }),
+    client.addComposerPillItem({ id: "sync-ctx-pill", title: "Context slice", Component: createPill(registry) }),
+    client.addSettingsScreen({ id: "sync-ctx", title: "Context Slicer", icon: "Layers", Component: SettingsScreen }),
+  ];
+  return () => {
+    for (const remove of removers.reverse()) remove();
+  };
 }

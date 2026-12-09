@@ -21,6 +21,8 @@ export interface ServiceDeps {
   toggleSeams?: ToggleSeams;
 }
 
+const changedBlock = (b: { key: string; tokens: number; text: string }, detail?: boolean) => ({ key: b.key, tokens: b.tokens, ...(detail ? { text: b.text } : {}) });
+
 const describe = (err: unknown): string => (err instanceof SyncCtxError ? `${err.code}: ${err.message}` : err instanceof Error ? err.message : String(err));
 
 /**
@@ -78,6 +80,7 @@ export class SyncCtxService {
           return {
             relPath: d.rel,
             targets: c.targets.map((t) => t.target),
+            targetTokens: Object.fromEntries(c.targets.map((t) => [t.target, t.tokens])),
             totalTokens: c.stats.totalTokens,
             savingsPct: c.stats.savingsPct,
             sharedPrefixTokens: c.stats.sharedPrefixTokens,
@@ -168,7 +171,17 @@ export class SyncCtxService {
     return {
       status: "stale",
       ...common,
-      ...(delta ? { deltaTokens: Math.min(delta.deltaTokens, delta.fullTokens), changedBlocks: delta.added.length + delta.modified.length + delta.removed.length } : {}),
+      ...(delta
+        ? {
+            deltaTokens: Math.min(delta.deltaTokens, delta.fullTokens),
+            changedBlocks: delta.added.length + delta.modified.length + delta.removed.length,
+            blocks: {
+              added: delta.added.map((b) => changedBlock(b, input.detail)),
+              modified: delta.modified.map((b) => changedBlock(b, input.detail)),
+              removed: delta.removed,
+            },
+          }
+        : {}),
     };
   }
 
