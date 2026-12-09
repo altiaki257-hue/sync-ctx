@@ -1,8 +1,8 @@
 import { compileContext, inspectContext, rewriteDirective, writeFileAtomic, SyncCtxError, type DirectiveInfo, type InspectResult } from "sync-ctx/core";
-import { PluginRpcError, errnoCode } from "./errors";
+import { PluginRpcError, fsFailure } from "./errors";
 import { toInspectOutput, type InspectOutput } from "./inspectView";
 import type { KeyedMutex } from "./mutex";
-import { readSnapshot, sha256Hex, type ResolvedSource } from "./sources";
+import { readSnapshotTyped, sha256Hex, type ResolvedSource } from "./sources";
 
 export interface ToggleRequest {
   root: string;
@@ -66,7 +66,7 @@ function findDirective(inspected: InspectResult, line: number): DirectiveInfo | 
 export async function toggleBlockTag(mutex: KeyedMutex, req: ToggleRequest, seams: ToggleSeams = {}): Promise<ToggleOutcome> {
   return mutex.run(req.source.abs, () => {
     const { root, source } = req;
-    const before = readSnapshot(source.abs);
+    const before = readSnapshotTyped(source.abs, source.rel);
     if (before.rawSha !== req.expectSha) return { status: "stale", currentSha: before.rawSha };
 
     let inspected: InspectResult;
@@ -114,13 +114,12 @@ export async function toggleBlockTag(mutex: KeyedMutex, req: ToggleRequest, seam
       }
       seams.afterCompile?.();
 
-      const again = readSnapshot(source.abs);
+      const again = readSnapshotTyped(source.abs, source.rel);
       if (again.rawSha !== req.expectSha) return { status: "stale", currentSha: again.rawSha };
       try {
         writeFileAtomic(source.abs, text);
       } catch (err) {
-        if (errnoCode(err) === "EBUSY" || errnoCode(err) === "EPERM") throw new PluginRpcError("BUSY", "source is locked by another process");
-        throw err;
+        throw fsFailure(err, source.rel);
       }
       return { status: "ok", rawSha: sha256Hex(Buffer.from(text, "utf8")), inspect: toInspectOutput(compiled, after) };
     }

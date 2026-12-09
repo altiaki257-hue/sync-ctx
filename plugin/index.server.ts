@@ -2,12 +2,17 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { agentStatusRpc, buildRpc, inspectRpc, listRpc, toggleBlockTagRpc, watchSubscription } from "./shared/contracts";
 import { syncCtxSettings } from "./shared/settings";
 import { createOpenBeforeHook } from "./server/hooks";
-import { SyncCtxService } from "./server/service";
+import { SyncCtxService, type ServiceDeps } from "./server/service";
 import { createSdkResolver } from "./server/workspace";
 
 export default function contribute(server: PluginServerContext) {
+  return contributeWith(server);
+}
+
+/** Test seam: `deps` lets a test inject a fast-polling hub. */
+export function contributeWith(server: PluginServerContext, deps?: ServiceDeps) {
   const settings = server.registerSettings(syncCtxSettings);
-  const service = new SyncCtxService();
+  const service = new SyncCtxService(deps);
 
   server.handle(listRpc, (input, { paseo }) => service.list(createSdkResolver(paseo), input));
   server.handle(inspectRpc, (input, { paseo }) => service.inspect(createSdkResolver(paseo), input));
@@ -15,9 +20,21 @@ export default function contribute(server: PluginServerContext) {
   server.handle(buildRpc, (input, { paseo }) => service.build(createSdkResolver(paseo), input));
   server.handle(agentStatusRpc, (input, { paseo }) => service.agentStatus(createSdkResolver(paseo), input));
 
-  // The subscription stays open until `signal` aborts; the hub ref-counts one polling loop per workspace root.
+  // Paseo closes a subscription as soon as the handler's promise settles, so the promise must stay pending until the
+  // client aborts or the workspace's watch is closed (archive/dispose). Setup errors still reject immediately.
   server.handle(watchSubscription, async (input, { paseo, push, signal }) => {
-    await service.watch(createSdkResolver(paseo), input.workspaceId, (event) => void push(event).catch(() => undefined), signal);
+    let closeWatch: () => void = () => undefined;
+    const closed = new Promise<void>((resolve) => {
+      closeWatch = resolve;
+    });
+    const unsubscribe = await service.watch(createSdkResolver(paseo), input.workspaceId, (event) => void push(event).catch(() => undefined), signal, closeWatch);
+    try {
+      if (signal.aborted) return;
+      const aborted = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      await Promise.race([closed, aborted]);
+    } finally {
+      unsubscribe();
+    }
   });
 
   const removeOpenHook = server.addHook("agent.open.before", async ({ request }, { paseo }) => {

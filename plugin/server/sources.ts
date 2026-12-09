@@ -3,7 +3,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { MAX_INCLUDE_BYTES } from "sync-ctx/core";
 import { discoverSources } from "./discovery";
-import { PluginRpcError } from "./errors";
+import { PluginRpcError, fsFailure } from "./errors";
 import { foldKey, isInside, isWellFormedSource, realpath } from "./paths";
 
 export interface ResolvedSource {
@@ -53,3 +53,12 @@ export function readSnapshot(abs: string): SourceSnapshot {
 }
 
 export const sha256Hex = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
+
+/** `readSnapshot` with raw fs errors replaced by typed ones that cite only the root-relative `rel`. */
+export function readSnapshotTyped(abs: string, rel: string): SourceSnapshot {
+  try {
+    return readSnapshot(abs);
+  } catch (err) {
+    throw fsFailure(err, rel);
+  }
+}

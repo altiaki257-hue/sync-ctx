@@ -16,7 +16,8 @@ export interface WatcherOptions {
 
 interface RootWatch {
   root: string;
-  listeners: Set<(event: WatchEvent) => void>;
+  /** Listener -> optional callback run when the watch is closed from outside (closeRoot/closeAll), not on unsubscribe. */
+  listeners: Map<(event: WatchEvent) => void, (() => void) | undefined>;
   timer: ReturnType<typeof setInterval>;
   /** Per source: the files whose stats make up its signature, and that signature. */
   tracked: Map<string, { deps: string[]; sig: string }>;
@@ -62,15 +63,15 @@ export class WatcherHub {
     return this.watches.get(this.keyOf(root))?.listeners.size ?? 0;
   }
 
-  /** Returns an idempotent unsubscribe; the last one for a root stops its polling. */
-  subscribe(root: string, listener: (event: WatchEvent) => void): () => void {
+  /** Returns an idempotent unsubscribe; the last one for a root stops its polling. `onClose` fires if the root is closed under the listener. */
+  subscribe(root: string, listener: (event: WatchEvent) => void, onClose?: () => void): () => void {
     const key = this.keyOf(root);
     let w = this.watches.get(key);
     if (!w) {
       w = this.start(root);
       this.watches.set(key, w);
     }
-    w.listeners.add(listener);
+    w.listeners.set(listener, onClose);
     let active = true;
     return () => {
       if (!active) return;
@@ -104,14 +105,22 @@ export class WatcherHub {
 
   private stop(key: string, w: RootWatch): void {
     clearInterval(w.timer);
+    const closers = [...w.listeners.values()];
     w.listeners.clear();
     this.watches.delete(key);
+    for (const close of closers) {
+      try {
+        close?.();
+      } catch {
+        // One failing closer must not keep the others from running.
+      }
+    }
   }
 
   private start(root: string): RootWatch {
     const w: RootWatch = {
       root,
-      listeners: new Set(),
+      listeners: new Map(),
       timer: undefined as unknown as ReturnType<typeof setInterval>,
       tracked: new Map(),
       pending: new Set(),
@@ -120,7 +129,7 @@ export class WatcherHub {
     };
     let running = false;
     const emit = (event: WatchEvent): void => {
-      for (const l of [...w.listeners]) {
+      for (const l of [...w.listeners.keys()]) {
         try {
           l(event);
         } catch {

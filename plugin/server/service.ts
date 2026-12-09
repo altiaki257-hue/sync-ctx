@@ -10,7 +10,7 @@ import { inspectText, sha12 } from "./inspectView";
 import { KeyedMutex } from "./mutex";
 import { foldKey, isInside, realpath, toPosix } from "./paths";
 import { toggleBlockTag, type ToggleSeams } from "./rewriteTx";
-import { readSnapshot, resolveSource } from "./sources";
+import { readSnapshotTyped, resolveSource } from "./sources";
 import { WatcherHub, type WatchEvent } from "./watcher";
 import { resolveWorkspaceRoot, type WorkspaceResolver } from "./workspace";
 
@@ -93,7 +93,7 @@ export class SyncCtxService {
   async inspect(resolver: WorkspaceResolver, input: RpcInput<typeof inspectRpc>): Promise<RpcOutput<typeof inspectRpc>> {
     const root = await resolveWorkspaceRoot(resolver, input.workspaceId);
     const src = resolveSource(root, input.source);
-    const snap = readSnapshot(src.abs);
+    const snap = readSnapshotTyped(src.abs, src.rel);
     try {
       return inspectText(root, src.abs, snap.text);
     } catch (err) {
@@ -172,10 +172,13 @@ export class SyncCtxService {
     };
   }
 
-  /** Subscribes `push` to changes in the workspace; ends (idempotently) when `signal` aborts or the returned cleanup runs. */
-  async watch(resolver: WorkspaceResolver, workspaceId: string, push: (event: WatchEvent) => void, signal?: AbortSignal): Promise<() => void> {
+  /**
+   * Subscribes `push` to changes in the workspace; ends (idempotently) when `signal` aborts or the returned cleanup
+   * runs. `onClose` fires if the workspace's watch is closed from outside (archive, dispose).
+   */
+  async watch(resolver: WorkspaceResolver, workspaceId: string, push: (event: WatchEvent) => void, signal?: AbortSignal, onClose?: () => void): Promise<() => void> {
     const root = await resolveWorkspaceRoot(resolver, workspaceId);
-    const unsubscribe = this.hub.subscribe(root, push);
+    const unsubscribe = this.hub.subscribe(root, push, onClose);
     signal?.addEventListener("abort", unsubscribe, { once: true });
     if (signal?.aborted) unsubscribe();
     return unsubscribe;
