@@ -113,6 +113,8 @@ npm install -g github:altiaki257-hue/sync-ctx          # CLI
 npx github:altiaki257-hue/sync-ctx stats <file>        # CLI without installing
 ```
 
+npm 12+ blocks git dependencies by default (`EALLOWGIT`); add `--allow-git=all` to the npm/npx commands above.
+
 Local clone setup (contributors):
 
 ```text
