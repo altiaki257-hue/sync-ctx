@@ -1,5 +1,6 @@
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { agentStatusRpc, buildRpc, inspectRpc, listRpc } from "../shared/contracts";
+import { SLICE_KEY } from "../shared/contracts";
 import { formatDeltaText } from "../shared/deltaFormat";
 import { MAX_INJECT_BYTES, MIN_INJECT_BYTES } from "../shared/settings";
 
@@ -80,6 +81,12 @@ export function parseSliceValue(raw: unknown): SliceRef | null {
   return { source: raw.slice(0, at), target: raw.slice(at + 1), value: raw };
 }
 
+/** Same precedence as the open hook: a present `metadata` key wins even when invalid; `labels` is only the fallback. */
+export function selectSlice(metadata: Readonly<Record<string, unknown>>, labels?: Readonly<Record<string, string>>): unknown {
+  if (Object.hasOwn(metadata, SLICE_KEY)) return metadata[SLICE_KEY];
+  return labels && Object.hasOwn(labels, SLICE_KEY) ? labels[SLICE_KEY] : null;
+}
+
 export interface SliceOption {
   value: string;
   label: string;
@@ -115,7 +122,7 @@ const injectedValue = (s: AgentStatus): string | null => (s.source && s.target ?
 
 /**
  * The pill's label, or null when there is nothing to show. `selected` is the agent's `sync-ctx.slice`
- * metadata; a selection that differs from what the server injected only takes effect when the agent next opens.
+ * selection (see `selectSlice`); a selection that differs from what the server injected only takes effect when the agent next opens.
  */
 export function pillLabel(status: AgentStatus | undefined, selected: unknown): string | null {
   const sel = parseSliceValue(selected);

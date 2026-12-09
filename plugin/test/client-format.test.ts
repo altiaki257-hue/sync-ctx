@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { budgetState, cacheLabel, chipState, deltaText, formatTokens, lineRange, parseInjectBytes, parseSliceValue, pillLabel, sliceOptions, toggleIntent } from "../client/format";
+import { budgetState, cacheLabel, chipState, deltaText, formatTokens, lineRange, parseInjectBytes, parseSliceValue, pillLabel, selectSlice, sliceOptions, toggleIntent } from "../client/format";
 import { createVisibleRegistry, resolveWorkspace } from "../client/registry";
 
 test("formatTokens / lineRange", () => {
@@ -46,6 +46,19 @@ test("pillLabel covers every status and pending selections", () => {
   assert.equal(pillLabel({ status: "unknown" }, "a.ctx.md#y"), "y · applies next open");
   assert.equal(pillLabel({ status: "fresh", ...base, tokens: 1 }, "a.ctx.md#y"), "y · applies next open");
   assert.equal(pillLabel({ status: "fresh", ...base, tokens: 1 }, null), "x · removed next open");
+});
+
+test("selectSlice falls back to labels only when metadata omits the key", () => {
+  const labels = { "sync-ctx.slice": "a.ctx.md#x" };
+  const fresh = { status: "fresh" as const, source: "a.ctx.md", target: "x", tokens: 1500 };
+  assert.equal(selectSlice({}, labels), "a.ctx.md#x");
+  assert.equal(pillLabel(fresh, selectSlice({}, labels)), "x · 1.5k tok");
+  assert.equal(selectSlice({ "sync-ctx.slice": "a.ctx.md#y" }, labels), "a.ctx.md#y");
+  // The open hook rejects these rather than reading the label, so the pill must not show the label either.
+  for (const present of ["", "nope", null, 3, undefined]) assert.equal(selectSlice({ "sync-ctx.slice": present }, labels), present);
+  assert.equal(selectSlice({}), null);
+  assert.equal(selectSlice({}, {}), null);
+  assert.equal(selectSlice(Object.create(labels), Object.create(labels)), null);
 });
 
 test("deltaText lists added/changed/removed blocks with their text", () => {

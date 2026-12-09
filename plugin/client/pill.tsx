@@ -2,15 +2,14 @@ import { useAgent, useWorkspaceLayout, type PluginComposerPillItemProps, type Pl
 import { ComposerPill, copyText, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { SLICE_KEY } from "../shared/contracts";
 import { Banner, Button } from "./atoms";
 import { useAgentStatus, useSendDelta, useWatchWorkspace } from "./data";
-import { deltaText, errorMessage, formatTokens, parseSliceValue, pillLabel, type AgentStatus } from "./format";
+import { deltaText, errorMessage, formatTokens, parseSliceValue, pillLabel, selectSlice, type AgentStatus } from "./format";
 import { PANEL_ID } from "./panel";
 import { useRegisterVisible, type VisibleRegistry } from "./registry";
 import { MONO } from "./styles";
 
-const sliceOf = (a: { metadata: Readonly<Record<string, unknown>> }) => (a.metadata[SLICE_KEY] ?? null) as unknown;
+const sliceOf = (a: { metadata: Readonly<Record<string, unknown>>; labels?: Readonly<Record<string, string>> }) => selectSlice(a.metadata, a.labels);
 const agentRevision = (a: { status: string; updatedAt: string }) => `${a.status}|${a.updatedAt}`;
 
 export function createPill(registry: VisibleRegistry) {
