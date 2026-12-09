@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { SyncCtxError } from './types.js';
+import { outlineSource } from './outline.js';
 import { DIRECTIVE_LIKE, FenceTracker, normalizeNewlines, parseHeading, slugify, stripInlineCode } from './markdown.js';
 
 export const MAX_INCLUDE_BYTES = 512 * 1024;
@@ -23,6 +24,7 @@ export interface IncludeSpec {
   path: string;
   heading?: string;
   range?: [number, number];
+  outline?: true;
 }
 
 export interface Site {
@@ -51,6 +53,14 @@ const fail = (site: Site, code: string, msg: string): never => {
 export function parseIncludeSpec(arg: string, site: Site): IncludeSpec {
   let p = arg.trim();
   const spec: IncludeSpec = { path: p };
+  if (p.endsWith(':outline')) {
+    p = p.slice(0, -':outline'.length).trim();
+    if (p.includes('#') || /:L\d+-L\d+$/.test(p)) {
+      fail(site, 'INCLUDE_SPEC', ':outline cannot be combined with #heading or :Lstart-Lend');
+    }
+    if (!p) fail(site, 'INCLUDE_SYNTAX', '@include needs a relative path');
+    return { path: p, outline: true };
+  }
   const hash = p.indexOf('#');
   if (hash >= 0) {
     const heading = p.slice(hash + 1).trim();
@@ -154,6 +164,16 @@ export function resolveInclude(arg: string, fromDir: string, ctx: IncludeContext
   const spec = parseIncludeSpec(arg, site);
   const { real, rel } = resolveSafePath(spec.path, fromDir, ctx, site);
   ctx.deps?.add(rel);
+  if (spec.outline) {
+    if (stack.length > ctx.maxDepth) fail(site, 'INCLUDE_DEPTH', `include depth exceeds ${ctx.maxDepth}`);
+    const all = readLines(real);
+    if (ctx.maxTotalBytes !== undefined) {
+      ctx.usedBytes = (ctx.usedBytes ?? 0) + Buffer.byteLength(all.join('\n'), 'utf8');
+      if (ctx.usedBytes > ctx.maxTotalBytes) fail(site, 'INCLUDE_LIMIT', `total expanded include size exceeds ${ctx.maxTotalBytes} bytes`);
+    }
+    // Leaf: outline text is never scanned for nested @include directives.
+    return { key: `outline:${rel}`, rel, lines: outlineSource(rel, all, site) };
+  }
   const selector = spec.heading ? `#${slugify(spec.heading)}` : spec.range ? `:L${spec.range[0]}-L${spec.range[1]}` : '';
   const key = rel + selector;
   if (stack.includes(key) || stack.includes(rel)) {

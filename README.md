@@ -28,6 +28,7 @@ budgets:
 ## API
 <!-- @sync: impl, reviewer -->
 @include docs/api.md#Endpoints          (heading subtree; also path, or path:L10-L40)
+@include src/core/compiler.ts:outline  (~100-250 token outline with line numbers: .md/.mdx headings, TS/JS exports, .py defs)
 <!-- @sync: !reviewer -->
 Nested blocks intersect with the parent; `!x` excludes.
 <!-- @end -->

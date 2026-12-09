@@ -9,6 +9,7 @@ export {
   resolveInclude,
   resolveSafePath,
 } from './includes.js';
+export { OUTLINE_EXTENSIONS, outlineSource } from './outline.js';
 export { levelsMatch, parseBody, parseExpr, resolveMembership } from './parser.js';
 export { inspectContext } from './inspect.js';
 export { rewriteDirective } from './rewrite.js';
