@@ -69,6 +69,29 @@ test('rejects empty expressions and tag injection', () => {
   assert.equal(rewriteDirective(FIXTURE, edit({ pos: [], neg: ['b'] })).includes('<!-- @sync: !b -->'), true);
 });
 
+test('double toggle and no-op edits are byte-identical for non-canonical expressions', () => {
+  const doc = (expr: string): string => `---\ntargets: [a, b, c]\n---\n<!-- @sync: ${expr} -->\nx\n<!-- @end -->\n`;
+  const e = (expr: string, pos: string[], neg: string[]) => ({ line: 4, expectRaw: `<!-- @sync: ${expr} -->`, pos, neg });
+
+  const ab = doc('a,b');
+  const addC = rewriteDirective(ab, e('a,b', ['a', 'b', 'c'], []));
+  assert.equal(addC, doc('a,b,c'));
+  assert.equal(rewriteDirective(addC, e('a,b,c', ['a', 'b'], [])), ab);
+
+  const neg = doc('!c, a');
+  const addB = rewriteDirective(neg, e('!c, a', ['a', 'b'], ['c']));
+  assert.equal(addB, doc('!c, a, b'));
+  assert.equal(rewriteDirective(addB, e('!c, a, b', ['a'], ['c'])), neg);
+
+  const mixed = doc('!c, a,b');
+  assert.equal(rewriteDirective(mixed, e('!c, a,b', ['b', 'a'], ['c'])), mixed);
+});
+
+test('non-array pos/neg throws a SyncCtxError', () => {
+  assert.equal(codeOf(() => rewriteDirective(FIXTURE, edit({ pos: 'a' as unknown as string[] }))), 'DIRECTIVE_MISMATCH');
+  assert.equal(codeOf(() => rewriteDirective(FIXTURE, edit({ neg: undefined as unknown as string[] }))), 'DIRECTIVE_MISMATCH');
+});
+
 test('inspect output feeds rewrite directly, and the result compiles', (t) => {
   const ws = workspace(t);
   const file = ws.write('x.ctx.md', FIXTURE);

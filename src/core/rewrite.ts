@@ -27,6 +27,9 @@ function checkTag(tag: unknown, negated: boolean): string {
  * whitespace and the directive's own spacing are kept, so toggling a tag on and off restores the exact bytes.
  */
 export function rewriteDirective(rawText: string, edit: DirectiveEdit): string {
+  if (!Array.isArray(edit.pos) || !Array.isArray(edit.neg)) {
+    throw mismatch('DIRECTIVE_MISMATCH', 'edit.pos and edit.neg must be arrays', edit.line);
+  }
   const tags = [...edit.pos.map((p) => checkTag(p, false)), ...edit.neg.map((n) => `!${checkTag(n, true)}`)];
   if (tags.length === 0) throw new SyncCtxError('EMPTY_EXPR', 'empty target expression');
 
@@ -53,6 +56,31 @@ export function rewriteDirective(rawText: string, edit: DirectiveEdit): string {
   if (!open) throw mismatch('DIRECTIVE_MISMATCH', `line ${edit.line} is not a @sync/@preamble directive`, edit.line);
   if (m[2] !== edit.expectRaw) throw mismatch('STALE_DIRECTIVE', `line ${edit.line} changed: expected "${edit.expectRaw}", found "${m[2]}"`, edit.line);
 
-  parts[idx] = `${m[1]}${open[1]}${tags.join(', ')}${open[4]}${m[3]}`;
+  // Existing terms keep their order, text and separators so that add-then-remove (and no-op edits) are byte-exact.
+  const key = (term: string): string => (term.startsWith('!') ? `!${term.slice(1).trim()}` : term);
+  const pieces = (open[3] as string).split(',');
+  const old = pieces.map((p, i) => {
+    const core = p.trim();
+    const before = i === 0 ? '' : `${(pieces[i - 1] as string).match(/\s*$/)![0]},${p.match(/^\s*/)![0]}`;
+    return { text: core, key: key(core), before };
+  });
+  const wanted = new Set(tags);
+  const oldKeys = new Set(old.map((t) => t.key));
+  if (old.every((t) => t.text) && oldKeys.size === wanted.size && [...oldKeys].every((k) => wanted.has(k))) return rawText;
+
+  const kept: { text: string; before: string }[] = [];
+  const seen = new Set<string>();
+  const appendSep = old.length > 1 && old.every((t) => t.text) ? (old[old.length - 1] as { before: string }).before : ', ';
+  for (const t of old) {
+    if (!t.text || !wanted.has(t.key) || seen.has(t.key)) continue;
+    seen.add(t.key);
+    kept.push(t);
+  }
+  for (const tag of tags) {
+    if (!seen.has(tag)) kept.push({ text: tag, before: appendSep });
+  }
+  const expr = kept.map((t, i) => (i === 0 ? '' : t.before) + t.text).join('');
+
+  parts[idx] = `${m[1]}${open[1]}${expr}${open[4]}${m[3]}`;
   return bom + parts.join('');
 }
