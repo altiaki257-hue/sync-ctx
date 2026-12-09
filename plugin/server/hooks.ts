@@ -1,7 +1,7 @@
 import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
-import { TARGET_ID, SyncCtxError, compileContext, createManifest, type CompileResult } from "sync-ctx/core";
+import { TARGET_ID, SyncCtxError, compileContext, type CompileResult } from "sync-ctx/core";
 import { SLICE_KEY } from "../shared/contracts";
-import type { BaselineStore } from "./baseline";
+import { targetManifest, type BaselineStore } from "./baseline";
 import { discoverSources } from "./discovery";
 import { errnoCode } from "./errors";
 import { isInside, isWellFormedSource, realpath } from "./paths";
@@ -158,14 +158,13 @@ export function createOpenBeforeHook(deps: OpenHookDeps): (request: PluginSessio
       return undefined;
     }
 
-    const full = createManifest(compiled);
     deps.baseline.record(request.agentId, {
       status: "injected",
       workspaceId,
       ...sel,
       tokens: out.tokens,
       sha: out.sha,
-      manifest: { ...full, targets: { [sel.target]: full.targets[sel.target]! } },
+      manifest: targetManifest(compiled, sel.target),
     });
     return withPrompt(request, out.content);
   }

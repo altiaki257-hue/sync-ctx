@@ -14,6 +14,10 @@ export type PluginErrorCode =
   | "COMPILE_REJECTED"
   | "COMPILE_ERROR"
   | "BUSY"
+  | "NO_BASELINE"
+  | "EMPTY_DELTA"
+  | "DELTA_TOO_LARGE"
+  | "SEND_FAILED"
   | "SOURCE_NOT_FOUND"
   | "IO_ERROR";
 

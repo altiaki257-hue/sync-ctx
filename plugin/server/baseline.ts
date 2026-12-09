@@ -1,4 +1,4 @@
-import type { Manifest } from "sync-ctx/core";
+import { createManifest, type CompileResult, type Manifest } from "sync-ctx/core";
 
 interface Base {
   workspaceId: string;
@@ -18,6 +18,12 @@ export type BaselineEntry =
       /** Hashes of the injected blocks only, so a later diff can name exact block deltas. */
       manifest: Manifest;
     });
+
+/** The injected target's slice of the full manifest, so a later diff names exact block deltas for that target only. */
+export const targetManifest = (compiled: CompileResult, target: string): Manifest => {
+  const full = createManifest(compiled);
+  return { ...full, targets: { [target]: full.targets[target]! } };
+};
 
 /**
  * I13: what each agent was last given, in memory only. Written solely by the open hook; a missing entry means
@@ -40,6 +46,16 @@ export class BaselineStore {
       if (oldest === undefined) break;
       this.entries.delete(oldest);
     }
+  }
+
+  /**
+   * Moves an injected baseline forward after a delta was delivered. Only applies while `expected` is still the
+   * stored entry, so a reopen that recorded a fresh baseline mid-send is not overwritten.
+   */
+  advance(agentId: string, expected: Extract<BaselineEntry, { status: "injected" }>, next: { sha: string; tokens: number; manifest: Manifest }): boolean {
+    if (this.entries.get(agentId) !== expected) return false;
+    this.record(agentId, { ...expected, ...next });
+    return true;
   }
 
   get(agentId: string): BaselineEntry | undefined {

@@ -1,4 +1,4 @@
-import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { PluginWorkspaceUnavailableError, type PluginClientContext } from "@getpaseo/plugin/client";
 import { createSlicePicker } from "./client/composer";
 import { createPanel, PANEL_ID } from "./client/panel";
 import { createPill } from "./client/pill";
@@ -9,8 +9,9 @@ import { SettingsScreen } from "./client/settings";
 function openPanel(layout: { open(params: { panelId: string }): unknown }) {
   try {
     layout.open({ panelId: PANEL_ID });
-  } catch {
-    // PluginWorkspaceUnavailableError: the workspace closed before the command ran.
+  } catch (err) {
+    // The workspace closed before the command ran; anything else is a real bug and must surface.
+    if (!(err instanceof PluginWorkspaceUnavailableError)) throw err;
   }
 }
 

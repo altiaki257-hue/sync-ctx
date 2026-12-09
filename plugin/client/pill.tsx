@@ -1,9 +1,10 @@
 import { useAgent, useWorkspaceLayout, type PluginComposerPillItemProps, type PluginComposerPillPopoverProps } from "@getpaseo/plugin/client";
 import { ComposerPill, copyText, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { useState } from "react";
 import { Text, View } from "react-native";
 import { SLICE_KEY } from "../shared/contracts";
 import { Banner, Button } from "./atoms";
-import { useAgentStatus, useWatchWorkspace } from "./data";
+import { useAgentStatus, useSendDelta, useWatchWorkspace } from "./data";
 import { deltaText, errorMessage, formatTokens, parseSliceValue, pillLabel, type AgentStatus } from "./format";
 import { PANEL_ID } from "./panel";
 import { useRegisterVisible, type VisibleRegistry } from "./registry";
@@ -45,6 +46,9 @@ function SlicePopover({ theme, workspaceId, agentId, close }: PluginComposerPill
   const s = q.data;
   const sel = parseSliceValue(selected);
   const delta = s ? deltaText(s) : "";
+  const sendDelta = useSendDelta(workspaceId, agentId);
+  const [raced, setRaced] = useState(false);
+  const canSend = s?.status === "stale" && !!s.currentSha;
 
   const open = () => {
     try {
@@ -63,6 +67,18 @@ function SlicePopover({ theme, workspaceId, agentId, close }: PluginComposerPill
     }
   };
 
+  const send = async () => {
+    if (!s?.currentSha) return;
+    setRaced(false);
+    try {
+      const r = await sendDelta.mutateAsync(s.currentSha);
+      if (r.status === "sent") toast.show(`Sent delta (${formatTokens(r.sentTokens)} tok)`, { variant: "success" });
+      else if (r.status === "stale") setRaced(true);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+
   return (
     <View style={{ flex: 1, minHeight: 0, backgroundColor: c.surface0 }}>
       <View style={{ padding: 12, gap: 2, borderBottomWidth: 1, borderBottomColor: c.border }}>
@@ -71,6 +87,7 @@ function SlicePopover({ theme, workspaceId, agentId, close }: PluginComposerPill
       </View>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, gap: 10 }}>
         {q.isError ? <Banner theme={theme} tone="danger">{errorMessage(q.error)}</Banner> : null}
+        {raced && canSend ? <Banner theme={theme} tone="warn" onDismiss={() => setRaced(false)}>The slice changed again before it was sent. Review the updated delta, then send it.</Banner> : null}
         {s ? <StatusRows status={s} selected={sel?.value ?? null} color={c.foreground} muted={c.foregroundMuted} /> : null}
         {s?.notice ? <Banner theme={theme} tone={s.status === "error" ? "danger" : "warn"}>{s.notice}</Banner> : null}
         {s?.blocks ? (
@@ -83,6 +100,7 @@ function SlicePopover({ theme, workspaceId, agentId, close }: PluginComposerPill
       </ScrollView>
       <View style={{ flexDirection: "row", gap: 8, padding: 12, borderTopWidth: 1, borderTopColor: c.border }}>
         <Button theme={theme} label="Copy delta" disabled={!delta} onPress={() => void copy()} />
+        {canSend ? <Button theme={theme} label={sendDelta.isPending ? "Sending..." : "Send delta"} disabled={sendDelta.isPending} onPress={() => void send()} /> : null}
         <Button theme={theme} primary label="Open Context Slicer" onPress={open} />
       </View>
     </View>

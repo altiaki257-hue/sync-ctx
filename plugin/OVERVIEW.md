@@ -2,6 +2,10 @@ Sync-ctx lets you choose which parts of a workspace's `*.ctx.md` source files ea
 
 Sources are Markdown files named `*.ctx.md` with `@sync` and `@preamble` blocks. The plugin compiles them with the sync-ctx library, in memory, and compares the result with the last build so the panel can show whether a slice is fresh or stale. The Build action writes the compiled files to a `_ctx` folder beside the source. Editing a block tag rewrites that one directive line in the source file.
 
+Send delta: when an agent's slice has changed since it was injected, the composer pill popover shows the changed blocks and two buttons, Copy delta and Send delta. Send delta queues one compact message with the added, changed and removed blocks to that agent. It waits for the agent's running turn to finish and never interrupts it. It only sends the delta you were looking at: if the source changed again, nothing is sent and the popover refreshes. After a successful send the agent counts as up to date, so the pill goes from stale to fresh and the next edit is diffed from there. A failed send changes nothing and the agent stays stale. A delta larger than the maximum injected size is not sent.
+
+`@include` outlines: in a `*.ctx.md` source, `@include path:outline` includes a short structural outline of a file (headings of Markdown files, exports of TypeScript and JavaScript files, definitions of Python files, with line numbers) instead of the whole file. The outline is typically 100 to 250 tokens.
+
 Setup: the plugin needs Paseo 0.20.2 or later and has been tested on Windows only. It needs no accounts, tokens or external services. Two settings are available:
 
 - Inject selected slices (default on). When off, no agent receives a slice.
@@ -10,7 +14,7 @@ Setup: the plugin needs Paseo 0.20.2 or later and has been tested on Windows onl
 What it reads and writes:
 
 - It reads `*.ctx.md` files and the files they include, only inside the workspace root. It finds sources by walking up to 6 folders deep and 100 files, and does not follow symlinks or junctions. Files over 512 KiB, and files that look like secrets, are refused.
-- It writes only when you press Build (the `_ctx` folder of one source) or toggle a block tag (that source file). Both writes are atomic and check that the file has not changed since you opened it.
-- The agent hook only reads. Nothing is sent outside your machine.
+- It writes files only when you press Build (the `_ctx` folder of one source) or toggle a block tag (that source file). Both writes are atomic and check that the file has not changed since you opened it.
+- The agent hook only reads. Send delta sends text only to the agent you pressed it for, through Paseo. Nothing is sent outside your machine.
 
 Limits: an agent gets a slice only when you select one for it. Agents with no selection are not touched. If a slice cannot be produced, the agent opens normally, with at most a short notice. Reloading the plugin applies to idle agents the next time they are prompted; a turn in progress is not interrupted.

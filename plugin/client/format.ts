@@ -1,5 +1,6 @@
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { agentStatusRpc, buildRpc, inspectRpc, listRpc } from "../shared/contracts";
+import { formatDeltaText } from "../shared/deltaFormat";
 import { MAX_INJECT_BYTES, MIN_INJECT_BYTES } from "../shared/settings";
 
 type ListRpc = typeof listRpc;
@@ -18,6 +19,7 @@ export type BuildResult = RpcOutput<BuildRpc>;
 export const CACHE_MIN_TOKENS = 1024;
 
 export const queryKeys = {
+  agentStatusOf: (workspaceId: string, agentId: string) => ["sync-ctx", workspaceId, "agent-status", agentId] as const,
   all: (workspaceId: string) => ["sync-ctx", workspaceId] as const,
   list: (workspaceId: string) => ["sync-ctx", workspaceId, "list"] as const,
   inspect: (workspaceId: string, source: string) => ["sync-ctx", workspaceId, "inspect", source] as const,
@@ -140,19 +142,10 @@ export function pillLabel(status: AgentStatus | undefined, selected: unknown): s
   }
 }
 
-/** Plain-text delta for the clipboard; texts are present only when the status was fetched with `detail`. */
+/** Plain-text delta for the clipboard, identical to what Send delta queues; texts are present only with `detail`. */
 export function deltaText(status: AgentStatus): string {
-  if (status.status !== "stale" || !status.blocks) return "";
-  const head = `[sync-ctx] ${status.source}#${status.target} changed since it was injected (${status.injectedSha} -> ${status.currentSha}).`;
-  const parts = [head];
-  const body = (verb: string, b: { key: string; text?: string }) => {
-    parts.push(`\n## ${verb}: ${b.key}`);
-    if (b.text !== undefined) parts.push(b.text.replace(/\s+$/, ""));
-  };
-  for (const b of status.blocks.added) body("Added", b);
-  for (const b of status.blocks.modified) body("Changed", b);
-  for (const key of status.blocks.removed) parts.push(`\n## Removed: ${key}`);
-  return `${parts.join("\n")}\n`;
+  if (status.status !== "stale" || !status.blocks || !status.source || !status.target || !status.injectedSha || !status.currentSha) return "";
+  return formatDeltaText({ source: status.source, target: status.target, injectedSha: status.injectedSha, currentSha: status.currentSha, ...status.blocks });
 }
 
 export type BudgetState = { label: string; tone: "ok" | "warn" | "over" } | null;

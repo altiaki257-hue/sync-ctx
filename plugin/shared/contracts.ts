@@ -159,6 +159,18 @@ export const agentStatusRpc = defineRpc({
   }),
 });
 
+export const syncCtxSendDelta = defineRpc({
+  name: "sync-ctx.send-delta",
+  // `expectedCurrentSha` is the `currentSha` the user saw in agent-status (12 chars) or the full sha: a delta the user
+  // has not seen is never sent.
+  input: z.object({ workspaceId, agentId: z.string().min(1).max(256), expectedCurrentSha: z.string().regex(/^[0-9a-f]{12,64}$/i) }),
+  output: z.discriminatedUnion("status", [
+    z.object({ status: z.literal("sent"), sentTokens: z.number(), newSha: z.string() }),
+    z.object({ status: z.literal("stale"), currentSha: z.string() }),
+    z.object({ status: z.literal("unchanged") }),
+  ]),
+});
+
 export const watchSubscription = defineSubscription({
   name: "sync-ctx.watch",
   input: z.object({ workspaceId }),

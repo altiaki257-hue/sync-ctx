@@ -1,6 +1,6 @@
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { agentStatusRpc, inspectRpc, listRpc, watchSubscription } from "../shared/contracts";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { agentStatusRpc, inspectRpc, listRpc, syncCtxSendDelta, watchSubscription } from "../shared/contracts";
 import { queryKeys } from "./format";
 
 export function useSourceList(workspaceId: string) {
@@ -31,7 +31,18 @@ export function useAgentStatus(workspaceId: string, agentId: string, detail: boo
     queryFn: () => status({ workspaceId, agentId, ...(detail ? { detail: true } : {}) }),
     staleTime: 10_000,
     retry: false,
-    placeholderData: keepPreviousData,
+    // Keep the previous status across revisions of the same agent only, never another agent's.
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[3] === agentId ? prev : undefined),
+  });
+}
+
+/** Queues the stale delta to the agent; every outcome refreshes agent-status so the pill shows the new truth. */
+export function useSendDelta(workspaceId: string, agentId: string) {
+  const send = useRpc(syncCtxSendDelta);
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (expectedCurrentSha: string) => send({ workspaceId, agentId, expectedCurrentSha }),
+    onSettled: () => qc.invalidateQueries({ queryKey: queryKeys.agentStatusOf(workspaceId, agentId) }),
   });
 }
 

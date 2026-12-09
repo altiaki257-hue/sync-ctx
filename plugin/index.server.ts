@@ -1,5 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { agentStatusRpc, buildRpc, inspectRpc, listRpc, toggleBlockTagRpc, watchSubscription } from "./shared/contracts";
+import { agentStatusRpc, buildRpc, inspectRpc, listRpc, syncCtxSendDelta, toggleBlockTagRpc, watchSubscription } from "./shared/contracts";
 import { syncCtxSettings } from "./shared/settings";
 import { createOpenBeforeHook } from "./server/hooks";
 import { SyncCtxService, type ServiceDeps } from "./server/service";
@@ -22,6 +22,17 @@ export function contributeWith(server: PluginServerContext, deps?: ServiceDeps) 
 
   // Paseo closes a subscription as soon as the handler's promise settles, so the promise must stay pending until the
   // client aborts or the workspace's watch is closed (archive/dispose). Setup errors still reject immediately.
+  // "queue" waits for the agent's running turn to end instead of interrupting it.
+  server.handle(syncCtxSendDelta, (input, { paseo }) =>
+    service.sendDelta(createSdkResolver(paseo), input, {
+      sender: (agentId, message) => paseo.agents.ref(agentId).send(message, { activeTurnBehavior: "queue" }),
+      settings: async () => {
+        const state = await settings.read();
+        return state.status === "ready" ? state.values : null;
+      },
+    }),
+  );
+
   server.handle(watchSubscription, async (input, { paseo, push, signal }) => {
     let closeWatch: () => void = () => undefined;
     const closed = new Promise<void>((resolve) => {

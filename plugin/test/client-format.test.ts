@@ -59,7 +59,7 @@ test("deltaText lists added/changed/removed blocks with their text", () => {
   };
   assert.equal(
     deltaText(s),
-    "[sync-ctx] a.ctx.md#x changed since it was injected (111 -> 222).\n\n## Added: body:New#0\nnew text\n\n## Changed: body:Alpha#0\nalpha changed\n\n## Removed: body:Old#0\n",
+    "[sync-ctx delta: a.ctx.md#x 111 -> 222]\n\n## Added: body:New#0\nnew text\n\n## Changed: body:Alpha#0\nalpha changed\n\n## Removed: body:Old#0\n",
   );
   assert.equal(deltaText({ status: "fresh" }), "");
 });

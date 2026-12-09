@@ -2,8 +2,10 @@ import { lstatSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { SyncCtxError, buildContext, compileContext, diffManifest, type CompileResult } from "sync-ctx/core";
-import type { agentStatusRpc, buildRpc, inspectRpc, listRpc, toggleBlockTagRpc } from "../shared/contracts";
-import { BaselineStore } from "./baseline";
+import type { agentStatusRpc, buildRpc, inspectRpc, listRpc, syncCtxSendDelta, toggleBlockTagRpc } from "../shared/contracts";
+import { formatDeltaText } from "../shared/deltaFormat";
+import { DEFAULT_INJECT_BYTES } from "../shared/settings";
+import { BaselineStore, targetManifest } from "./baseline";
 import { discoverSources } from "./discovery";
 import { PluginRpcError, errnoCode, fsFailure } from "./errors";
 import { inspectText, sha12 } from "./inspectView";
@@ -19,7 +21,25 @@ export interface ServiceDeps {
   hub?: WatcherHub;
   mutex?: KeyedMutex;
   toggleSeams?: ToggleSeams;
+  /** Test seam: lets a test make the build throw a raw fs error. */
+  buildContext?: typeof buildContext;
 }
+
+/** Queues one message to an agent; wired to the Paseo SDK in `index.server.ts` so tests run offline. */
+export type AgentSender = (agentId: string, message: string) => Promise<void>;
+
+export interface SendDeltaEnv {
+  sender: AgentSender;
+  /** Null when the settings document is unreadable; the default bound still applies. */
+  settings: () => Promise<{ maxInjectBytes: number } | null>;
+}
+
+/** `expected` is the sha12 the user saw in agent-status, or a full sha. */
+const matchesSha = (current: string, expected: string): boolean => {
+  const cur = current.toLowerCase();
+  const exp = expected.toLowerCase();
+  return cur === exp || (exp.length === 12 && cur.startsWith(exp));
+};
 
 const changedBlock = (b: { key: string; tokens: number; text: string }, detail?: boolean) => ({ key: b.key, tokens: b.tokens, ...(detail ? { text: b.text } : {}) });
 
@@ -62,13 +82,17 @@ export class SyncCtxService {
   readonly baseline: BaselineStore;
   readonly hub: WatcherHub;
   readonly mutex: KeyedMutex;
+  /** Serializes sends per agent so a double click cannot queue the same delta twice. */
+  private readonly sendMutex = new KeyedMutex();
   private readonly toggleSeams: ToggleSeams;
+  private readonly buildContext: typeof buildContext;
 
   constructor(deps: ServiceDeps = {}) {
     this.baseline = deps.baseline ?? new BaselineStore();
     this.hub = deps.hub ?? new WatcherHub();
     this.mutex = deps.mutex ?? new KeyedMutex();
     this.toggleSeams = deps.toggleSeams ?? {};
+    this.buildContext = deps.buildContext ?? buildContext;
   }
 
   async list(resolver: WorkspaceResolver, input: RpcInput<typeof listRpc>): Promise<RpcOutput<typeof listRpc>> {
@@ -121,7 +145,7 @@ export class SyncCtxService {
     return this.mutex.run(src.abs, () => {
       try {
         const outDir = prepareOutDir(root, src.abs);
-        const r = buildContext(src.abs, { root, outDir });
+        const r = this.buildContext(src.abs, { root, outDir });
         return {
           outRelDir: toPosix(path.relative(root, outDir)),
           written: r.written,
@@ -183,6 +207,60 @@ export class SyncCtxService {
           }
         : {}),
     };
+  }
+
+  /**
+   * S3: queues the agent's stale delta once, and only the delta the user has seen. Order matters: the baseline moves
+   * only after `sender` resolves, so a failed send leaves the agent stale instead of silently marking it fresh.
+   */
+  async sendDelta(resolver: WorkspaceResolver, input: RpcInput<typeof syncCtxSendDelta>, env: SendDeltaEnv): Promise<RpcOutput<typeof syncCtxSendDelta>> {
+    const root = await resolveWorkspaceRoot(resolver, input.workspaceId);
+    return this.sendMutex.run(input.agentId, async () => {
+      const entry = this.baseline.get(input.agentId);
+      if (!entry || entry.workspaceId !== input.workspaceId || entry.status !== "injected") {
+        throw new PluginRpcError("NO_BASELINE", "no injected slice is recorded for this agent in this workspace");
+      }
+
+      let compiled: CompileResult;
+      try {
+        compiled = compileContext(resolveSource(root, entry.source).abs, { root });
+      } catch (err) {
+        if (err instanceof SyncCtxError) throw new PluginRpcError("COMPILE_ERROR", err.message, err.code);
+        throw fsFailure(err, entry.source);
+      }
+      const current = compiled.targets.find((t) => t.target === entry.target);
+      if (!current) throw new PluginRpcError("COMPILE_ERROR", `target no longer exists: ${entry.target}`);
+
+      if (current.sha === entry.sha) return { status: "unchanged" as const };
+      if (!matchesSha(current.sha, input.expectedCurrentSha)) return { status: "stale" as const, currentSha: sha12(current.sha) };
+
+      const delta = diffManifest(entry.manifest, compiled).targets.find((t) => t.target === entry.target);
+      if (!delta || delta.added.length + delta.modified.length + delta.removed.length === 0) {
+        throw new PluginRpcError("EMPTY_DELTA", "the slice changed without block-level changes; reopen the agent to re-inject it");
+      }
+      const message = formatDeltaText({
+        source: entry.source,
+        target: entry.target,
+        injectedSha: entry.sha,
+        currentSha: current.sha,
+        added: delta.added,
+        modified: delta.modified,
+        removed: delta.removed,
+      });
+      const limit = (await env.settings())?.maxInjectBytes ?? DEFAULT_INJECT_BYTES;
+      const size = Buffer.byteLength(message, "utf8");
+      if (size > limit) throw new PluginRpcError("DELTA_TOO_LARGE", `delta is ${size} bytes, over the ${limit} byte limit; reopen the agent to re-inject the slice`);
+
+      try {
+        await env.sender(input.agentId, message);
+      } catch {
+        // The sender's own message may embed host paths, so it is dropped.
+        throw new PluginRpcError("SEND_FAILED", "could not queue the delta for the agent; it is still stale");
+      }
+
+      this.baseline.advance(input.agentId, entry, { sha: current.sha, tokens: current.tokens, manifest: targetManifest(compiled, entry.target) });
+      return { status: "sent" as const, sentTokens: Math.min(delta.deltaTokens, delta.fullTokens), newSha: sha12(current.sha) };
+    });
   }
 
   /**
