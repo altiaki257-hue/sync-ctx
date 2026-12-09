@@ -38,10 +38,25 @@ export interface IncludeUse {
   lines: string[];
 }
 
+/** One `@sync`/`@preamble` block outside code fences, including blocks that produce no chunks. */
+export interface DirectiveNode {
+  id: string;
+  kind: 'sync' | 'preamble';
+  openLine: number;
+  endLine: number;
+  raw: string;
+  expr: Expr;
+  /** Enclosing expressions, outermost first, ending with this block's own. */
+  levels: Expr[];
+  depth: number;
+  parentId: string | null;
+}
+
 export interface ParsedDoc {
   chunks: Chunk[];
   untaggedLines: number;
   includes: IncludeUse[];
+  directives: DirectiveNode[];
 }
 
 export interface ParseContext {
@@ -53,7 +68,8 @@ export interface ParseContext {
   include: IncludeContext;
 }
 
-const OPEN = /^<!--\s*@(sync|preamble)\s*:\s*(.*?)\s*-->$/;
+/** Groups: 1 = everything before the expression, 2 = kind, 3 = expression, 4 = closing. `rewriteDirective` reuses the split. */
+export const OPEN = /^(<!--\s*@(sync|preamble)\s*:\s*)(.*?)(\s*-->)$/;
 const END = /^<!--\s*@end\s*-->$/;
 
 export function parseExpr(raw: string, line: number, fm: Frontmatter, file: string): Expr {
@@ -85,7 +101,8 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
   const fail = (line: number, code: string, msg: string): never => {
     throw new SyncCtxError(code, msg, ctx.file, line);
   };
-  const scopes: { kind: 'sync' | 'preamble'; expr: Expr }[] = [];
+  const scopes: { kind: 'sync' | 'preamble'; expr: Expr; node: DirectiveNode }[] = [];
+  const directives: DirectiveNode[] = [];
   const fence = new FenceTracker();
   const stack: HeadingNode[] = [];
   const chunks: Chunk[] = [];
@@ -128,7 +145,7 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
     const open = OPEN.exec(t);
     if (open) {
       cur = null;
-      const kind = open[1] as 'sync' | 'preamble';
+      const kind = open[2] as 'sync' | 'preamble';
       const top = scopes[scopes.length - 1];
       if (kind === 'preamble' && top) {
         fail(lineNo, 'NESTED_PREAMBLE', top.kind === 'preamble' ? '@preamble cannot be nested' : '@preamble cannot be nested inside @sync');
@@ -136,12 +153,25 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
       if (kind === 'sync' && scopes.some((s) => s.kind === 'preamble')) {
         fail(lineNo, 'NESTED_PREAMBLE', '@sync cannot be nested inside @preamble');
       }
-      scopes.push({ kind, expr: parseExpr(open[2] as string, lineNo, fm, ctx.file) });
+      const expr = parseExpr(open[3] as string, lineNo, fm, ctx.file);
+      const node: DirectiveNode = {
+        id: `d:${lineNo}`,
+        kind,
+        openLine: lineNo,
+        endLine: lineNo,
+        raw: t,
+        expr,
+        levels: [...scopes.map((s) => s.expr), expr],
+        depth: scopes.length,
+        parentId: top ? top.node.id : null,
+      };
+      directives.push(node);
+      scopes.push({ kind, expr, node });
       continue;
     }
     if (END.test(t)) {
       if (scopes.length === 0) fail(lineNo, 'UNEXPECTED_END', 'unexpected <!-- @end --> with no open block');
-      scopes.pop();
+      (scopes.pop() as { node: DirectiveNode }).node.endLine = lineNo;
       cur = null;
       continue;
     }
@@ -183,7 +213,7 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
   }
   const open = scopes[scopes.length - 1];
   if (open) fail(open.expr.line, 'UNCLOSED_BLOCK', `unclosed @${open.kind} block; add <!-- @end -->`);
-  return { chunks, untaggedLines, includes };
+  return { chunks, untaggedLines, includes, directives };
 }
 
 export interface Membership {

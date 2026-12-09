@@ -12,9 +12,12 @@ plugin can import it directly. Pipeline: frontmatter -> parser (+includes) -> me
 | `src/core/includes.ts` | `@include` parsing, root/secret/symlink/size/depth/cycle checks, heading and line-range slicing. |
 | `src/core/parser.ts` | Body walk: directives, scopes, heading stack, chunks; `parseExpr`; `resolveMembership` (requires fixpoint); `levelsMatch`. |
 | `src/core/optimize.ts` | `estimateTokens`, `compactMarkdown`, `renderTarget` (breadcrumbs, dedup, block records). |
-| `src/core/compiler.ts` | `compileContext` (in-memory), `buildContext` (atomic writes, stale cleanup, manifest last), `renameWithRetry`. |
+| `src/core/source.ts` | `loadSource`/`parseSource`: root + realpath(.native) confinement, 512 KiB cap, `sourceText` seam (unsaved buffers), `rawSha` (raw bytes) vs `sourceSha` (BOM/LF-normalized), transitive `dependencies`. |
+| `src/core/inspect.ts` | `inspectContext`: every `@sync`/`@preamble` block outside fences (even empty) with depth, parentId and `targets[]` via `resolveMembership`+`levelsMatch`; plus `dependencies`. |
+| `src/core/rewrite.ts` | `rewriteDirective`: pure one-line tag rewrite using parser's `OPEN`; keeps BOM/EOL/indent/spacing, `STALE_DIRECTIVE`/`DIRECTIVE_MISMATCH` guards, tag injection rejected. |
+| `src/core/compiler.ts` | `compileContext` (in-memory), `buildContext` (atomic writes, stale cleanup, manifest last), `renameWithRetry`, `writeFileAtomic` (exported for the plugin). |
 | `src/core/diff.ts` | `diffManifest`: per-target sha, then per-block key/hash deltas. |
-| `src/core/index.ts` | Public exports (`sync-ctx` and `sync-ctx/core`). |
+| `src/core/index.ts` | Public exports (`sync-ctx` and `sync-ctx/core`; both have `import` + `default` conditions). |
 | `src/cli.ts` | Thin CLI: arg parsing, terse tables/JSON, exit codes. |
 | `test/*.test.ts` | `node:test` suites; compiled to `dist-test/` by `tsconfig.test.json`. `test/fixtures/demo` is the README demo. |
 

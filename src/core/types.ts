@@ -36,6 +36,11 @@ export interface CompileOptions {
   cacheMinTokens?: number;
   /** Cap on cumulative bytes of all expanded includes. Default 2 MiB. */
   maxTotalExpandedBytes?: number;
+  /**
+   * Source text to compile instead of reading `sourcePath` (unsaved editor buffers). `sourcePath` must still
+   * exist inside `root`: it fixes the root check and the base directory for relative `@include`s.
+   */
+  sourceText?: string;
 }
 
 export interface BuildOptions extends CompileOptions {
@@ -95,11 +100,46 @@ export interface CompileResult {
   /** Source path relative to root, POSIX separators. */
   source: string;
   root: string;
+  /** sha256 of the raw UTF-8 bytes, before BOM stripping and newline normalization; exact optimistic-concurrency guard. */
+  rawSha: string;
+  /** sha256 of the BOM-stripped, LF-normalized text. */
   sourceSha: string;
+  /** Root-relative POSIX paths: the source plus every transitively `@include`d file, sorted. */
+  dependencies: string[];
   frontmatter: Frontmatter;
   targets: TargetOutput[];
   stats: CompileStats;
   warnings: Diagnostic[];
+}
+
+export interface DirectiveInfo {
+  /** `d:<openLine>`: deterministic for a given text. */
+  id: string;
+  kind: 'preamble' | 'sync';
+  /** 1-based source lines of the opening directive and its `@end`. */
+  openLine: number;
+  endLine: number;
+  /** Trimmed opening line, valid as `expectRaw` for `rewriteDirective`. */
+  raw: string;
+  pos: string[];
+  neg: string[];
+  /** Number of enclosing blocks (0 = top level). */
+  depth: number;
+  parentId: string | null;
+  /** Targets (declared order) that receive content under this block, including every enclosing block's expression. */
+  targets: string[];
+}
+
+export interface InspectResult {
+  sourcePath: string;
+  source: string;
+  root: string;
+  rawSha: string;
+  sourceSha: string;
+  frontmatter: Frontmatter;
+  directives: DirectiveInfo[];
+  dependencies: string[];
+  untaggedLines: number;
 }
 
 export interface ManifestBlock {

@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import {
@@ -10,10 +10,8 @@ import {
   type Manifest,
   type TargetOutput,
 } from './types.js';
-import { parseFrontmatter, splitFrontmatter } from './frontmatter.js';
-import { MAX_INCLUDE_BYTES, MAX_INCLUDE_DEPTH, MAX_TOTAL_EXPANDED_BYTES, escapesRoot, toPosix } from './includes.js';
-import { normalizeNewlines } from './markdown.js';
-import { parseBody, resolveMembership } from './parser.js';
+import { resolveMembership } from './parser.js';
+import { parseSource } from './source.js';
 import { commonLeadingPieces, estimateTokens, renderTarget, sha256 } from './optimize.js';
 import { diffManifest, type DiffResult } from './diff.js';
 
@@ -21,14 +19,6 @@ export const CACHE_MIN_TOKENS = 1024;
 export const MANIFEST_FILE = 'manifest.json';
 
 const round = (n: number, digits: number): number => Math.round(n * 10 ** digits) / 10 ** digits;
-
-function realOrFail(p: string, what: string): string {
-  try {
-    return realpathSync(p);
-  } catch {
-    throw new SyncCtxError('NOT_FOUND', `${what} not found: ${p}`);
-  }
-}
 
 export function headerLine(target: string, sha: string, source: string): string {
   return `<!-- sync-ctx: target=${target} sha=${sha.slice(0, 12)} src=${source} -->`;
@@ -38,25 +28,7 @@ export function headerLine(target: string, sha: string, source: string): string 
 export function compileContext(sourcePath: string, options: CompileOptions = {}): CompileResult {
   const tokenizer = options.tokenizer ?? estimateTokens;
   const cacheMin = options.cacheMinTokens ?? CACHE_MIN_TOKENS;
-  const abs = path.resolve(sourcePath);
-  const rootReal = realOrFail(path.resolve(options.root ?? path.dirname(abs)), 'root');
-  const srcReal = realOrFail(abs, 'source');
-  const relRaw = path.relative(rootReal, srcReal);
-  if (escapesRoot(relRaw)) throw new SyncCtxError('SOURCE_OUTSIDE_ROOT', `source is outside root ${rootReal}`, toPosix(abs));
-  const file = toPosix(relRaw);
-  const st = statSync(srcReal);
-  if (!st.isFile()) throw new SyncCtxError('NOT_FILE', 'source is not a regular file', file);
-  if (st.size > MAX_INCLUDE_BYTES) throw new SyncCtxError('TOO_LARGE', `source exceeds ${MAX_INCLUDE_BYTES} bytes`, file);
-
-  const text = normalizeNewlines(readFileSync(srcReal, 'utf8'));
-  const { fmLines, body, bodyStartLine } = splitFrontmatter(text, file);
-  const fm = parseFrontmatter(fmLines, file);
-  const doc = parseBody(body, bodyStartLine, fm, {
-    file,
-    dir: path.dirname(srcReal),
-    sourceKey: file,
-    include: { rootReal, maxDepth: MAX_INCLUDE_DEPTH, maxBytes: MAX_INCLUDE_BYTES, maxTotalBytes: options.maxTotalExpandedBytes ?? MAX_TOTAL_EXPANDED_BYTES, usedBytes: 0 },
-  });
+  const { file, srcReal, rootReal, rawSha, text, sourceSha, frontmatter: fm, doc, dependencies } = parseSource(sourcePath, options);
   const members = resolveMembership(doc, fm);
   const compact = options.compact ?? fm.compact;
   const header = options.header ?? fm.header;
@@ -120,7 +92,9 @@ export function compileContext(sourcePath: string, options: CompileOptions = {})
     sourcePath: srcReal,
     source: file,
     root: rootReal,
-    sourceSha: sha256(text),
+    rawSha,
+    sourceSha,
+    dependencies,
     frontmatter: fm,
     targets,
     stats: {

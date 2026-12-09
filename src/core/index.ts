@@ -10,6 +10,9 @@ export {
   resolveSafePath,
 } from './includes.js';
 export { levelsMatch, parseBody, parseExpr, resolveMembership } from './parser.js';
+export { inspectContext } from './inspect.js';
+export { rewriteDirective } from './rewrite.js';
+export type { DirectiveEdit } from './rewrite.js';
 export type { Chunk, Expr, HeadingNode, Membership, ParsedDoc } from './parser.js';
 export { DEDUP_MIN_CHARS, compactMarkdown, estimateTokens, renderTarget, sha256 } from './optimize.js';
 export { FenceTracker, parseHeading, slugify } from './markdown.js';

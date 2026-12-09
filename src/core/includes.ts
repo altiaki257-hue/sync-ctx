@@ -15,6 +15,8 @@ export interface IncludeContext {
   maxTotalBytes?: number;
   /** Running total; mutated during expansion. */
   usedBytes?: number;
+  /** Receives the root-relative POSIX path of every file read by `@include`, at any depth. */
+  deps?: Set<string>;
 }
 
 export interface IncludeSpec {
@@ -151,6 +153,7 @@ function readLines(real: string): string[] {
 export function resolveInclude(arg: string, fromDir: string, ctx: IncludeContext, site: Site, stack: string[]): IncludeResult {
   const spec = parseIncludeSpec(arg, site);
   const { real, rel } = resolveSafePath(spec.path, fromDir, ctx, site);
+  ctx.deps?.add(rel);
   const selector = spec.heading ? `#${slugify(spec.heading)}` : spec.range ? `:L${spec.range[0]}-L${spec.range[1]}` : '';
   const key = rel + selector;
   if (stack.includes(key) || stack.includes(rel)) {
