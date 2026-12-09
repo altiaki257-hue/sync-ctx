@@ -30,6 +30,7 @@ Key invariants:
 ## Paseo plugin (`plugin/`, Phase 2A)
 
 Thin plugin (`paseo-plugin-sync-ctx`, Paseo `>=0.20.2`) that imports `sync-ctx/core` via `"sync-ctx": "file:.."`; no parsing lives here.
+Paseo's bundler rejects modules outside `client/`, `server/`, `shared/`, so `plugin/.npmrc` sets `install-links=true` (real copy in `plugin/node_modules`, not a symlink); after changing the root library run root `npm run build` then `npm install` in `plugin/`.
 `index.client.tsx` registers the 2B client UI (React Native + `@getpaseo/plugin/client/ui` only). `shared/` = zod contracts + settings (imports only `zod`, `@getpaseo/plugin`).
 
 | File | Role |

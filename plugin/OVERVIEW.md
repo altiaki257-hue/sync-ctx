@@ -1,29 +1,16 @@
-<!--
-OVERVIEW.md is required to list your plugin in the registry. Keep it beside
-paseo-plugin.json in your repository at the pinned commit and in your npm package.
-Replace this comment with useful facts before publishing.
+Sync-ctx lets you choose which parts of a workspace's `*.ctx.md` source files each agent sees. A Context Slicer panel lists the sources in a workspace, shows every tagged block and which targets include it, and lets you toggle block tags. A slice picker and a composer pill attach a chosen slice, one source and one target, to an agent. When that agent opens, the compiled slice is added to its system prompt.
 
-This overview is for people choosing a plugin in Paseo, on the plugin page under
-its install command. README assumes a GitHub audience and includes technical
-details, installation instructions, and badges. Long, AI-generated READMEs leave
-people reading past that material to understand what the plugin does.
+Sources are Markdown files named `*.ctx.md` with `@sync` and `@preamble` blocks. The plugin compiles them with the sync-ctx library, in memory, and compares the result with the last build so the panel can show whether a slice is fresh or stale. The Build action writes the compiled files to a `_ctx` folder beside the source. Editing a block tag rewrites that one directive line in the source file.
 
-Write these parts in order, including only what helps someone decide to install:
+Setup: the plugin needs Paseo 0.20.2 or later and has been tested on Windows only. It needs no accounts, tokens or external services. Two settings are available:
 
-1. Describe what your plugin is and does in plain terms first.
-2. Explain how it works only when it is not obvious.
-3. Explain setup when needed: settings, accounts, tokens, providers, tools, or
-   other plugins. Include applicable daemon version and operating system
-   requirements. Setup guidance is allowed; installation instructions are not.
-4. Explain capabilities and settings worth understanding, what each option does,
-   what the plugin reads or sends and where, permissions, and known limits.
+- Inject selected slices (default on). When off, no agent receives a slice.
+- Maximum injected size (default 128 KiB, range 4 KiB to 512 KiB). A slice larger than this is not injected.
 
-Length follows complexity; a theme needs one paragraph. Choose headings only
-when they help. Use sentence case and plain factual language, with no em dashes.
-Omit installation commands, badges, changelog, contributing or license sections,
-marketing, and unsupported claims. Avoid implementation filler such as empty
-cleanup functions, theme-token field lists, or lists of absent features.
+What it reads and writes:
 
-To translate the overview, add a whole copy beside this file named for the
-language, such as OVERVIEW.zh-CN.md. Readers in that language see it instead.
--->
+- It reads `*.ctx.md` files and the files they include, only inside the workspace root. It finds sources by walking up to 6 folders deep and 100 files, and does not follow symlinks or junctions. Files over 512 KiB, and files that look like secrets, are refused.
+- It writes only when you press Build (the `_ctx` folder of one source) or toggle a block tag (that source file). Both writes are atomic and check that the file has not changed since you opened it.
+- The agent hook only reads. Nothing is sent outside your machine.
+
+Limits: an agent gets a slice only when you select one for it. Agents with no selection are not touched. If a slice cannot be produced, the agent opens normally, with at most a short notice. Reloading the plugin applies to idle agents the next time they are prompted; a turn in progress is not interrupted.
