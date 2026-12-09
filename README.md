@@ -81,8 +81,33 @@ const result = compileContext('team.ctx.md', { tokenizer: (s) => myCount(s) });
 const built = buildContext('team.ctx.md', { outDir: '_ctx' }); // built.diff = delta vs previous manifest
 ```
 
+## Paseo plugin
+
+`plugin/` is a Paseo plugin (Paseo 0.20.2+) with a Context Slicer panel, a slice
+picker and a composer pill. The pill shows when an agent's slice is stale and offers
+**Send delta**, which queues the changed blocks to that agent without interrupting
+its running turn. See [`plugin/OVERVIEW.md`](plugin/OVERVIEW.md) and
+[`SECURITY.md`](SECURITY.md).
+
+Fresh clone setup:
+
+```text
+npm install && npm run build
+cd plugin && npm install
+paseo plugin install /absolute/path/to/sync-ctx/plugin
+```
+
+After rebuilding the core library, refresh the plugin's copy:
+
+```text
+rm -rf plugin/node_modules/sync-ctx && npm install   # run inside plugin/
+paseo plugin reload sync-ctx
+```
+
 ## Develop
 
 ```text
 npm install && npm run typecheck && npm test
 ```
+
+License: [MIT](LICENSE).

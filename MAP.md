@@ -1,6 +1,6 @@
 # Module map
 
-`src/core/` is pure library code (no stdout, no `process.exit`) so the Phase 2 Paseo
+`src/core/` is pure library code (no stdout, no `process.exit`) so the Paseo
 plugin can import it directly. Pipeline: frontmatter -> parser (+includes) -> membership
 -> optimize/render -> compiler (stats, budgets, write) -> diff.
 
@@ -28,11 +28,11 @@ Key invariants:
 - Block key = `<pre|body>:<heading path>#<ordinal>`; diffs match on key, compare on hash.
 - Manifest holds hashes only (no text), no timestamps: rebuilding unchanged input is byte-identical.
 
-## Paseo plugin (`plugin/`, Phase 2A)
+## Paseo plugin (`plugin/`)
 
 Thin plugin (`paseo-plugin-sync-ctx`, Paseo `>=0.20.2`) that imports `sync-ctx/core` via `"sync-ctx": "file:.."`; no parsing lives here.
 Paseo's bundler rejects modules outside `client/`, `server/`, `shared/`, so `plugin/.npmrc` sets `install-links=true` (real copy in `plugin/node_modules`, not a symlink); after changing the root library run root `npm run build` then `npm install` in `plugin/`.
-`index.client.tsx` registers the 2B client UI (React Native + `@getpaseo/plugin/client/ui` only). `shared/` = zod contracts + settings (imports only `zod`, `@getpaseo/plugin`).
+`index.client.tsx` registers the client UI (React Native + `@getpaseo/plugin/client/ui` only). `shared/` = zod contracts + settings (imports only `zod`, `@getpaseo/plugin`).
 
 | File | Role |
 |------|------|
