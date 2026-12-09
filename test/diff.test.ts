@@ -57,3 +57,12 @@ test('a no-prior-manifest diff sends everything', (t) => {
   assert.ok(d.targets.every((x) => x.status === 'added' && x.deltaTokens === x.fullTokens));
   assert.equal(d.deltaTokens, d.fullTokens);
 });
+
+test('a new target named like an Object.prototype member is reported as added', (t) => {
+  const before = src('');
+  const after = before.replace('targets: [a, b, c]', 'targets: [a, b, c, constructor]').replace('<!-- @sync: a -->', '<!-- @sync: a, constructor -->');
+  const d = pair(t, before, after);
+  const added = d.targets.find((x) => x.target === 'constructor')!;
+  assert.equal(added.status, 'added');
+  assert.equal(added.deltaTokens, added.fullTokens);
+});

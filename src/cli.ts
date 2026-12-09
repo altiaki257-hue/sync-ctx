@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import {
+  CACHE_MIN_TOKENS,
   SyncCtxError,
   buildContext,
   compileContext,
@@ -88,9 +89,10 @@ function table(rows: (string | number)[][]): string {
 
 function summary(c: CompileResult): string {
   const s = c.stats;
+  const cacheNote = s.cacheEligible ? ' (eligible)' : s.sharedPrefixTokens > 0 ? ` (below ${CACHE_MIN_TOKENS} min)` : '';
   return (
     `master ${s.masterTokens} tok x${s.targets} -> ${s.totalTokens} tok, saved ${s.tokensSaved} (${s.savingsPct}%)` +
-    ` | cache prefix ${s.sharedPrefixTokens} tok${s.cacheEligible ? ' (eligible)' : ''} | dedup ${s.dedupedBlocks} | untagged ${s.untaggedLines}`
+    ` | cache prefix ${s.sharedPrefixTokens} tok${cacheNote} | dedup ${s.dedupedBlocks} | untagged ${s.untaggedLines}`
   );
 }
 

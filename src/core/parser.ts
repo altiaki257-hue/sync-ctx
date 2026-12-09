@@ -217,7 +217,12 @@ export function resolveMembership(doc: ParsedDoc, fm: Frontmatter): Map<string, 
       for (const c of doc.chunks) {
         if (c.untagged || !levelsMatch(c.levels, m)) continue;
         for (const e of c.levels) {
-          for (const p of e.pos) if (p !== 'all' && m.tags.has(p) && !expanded.has(p)) queue.push(p);
+          for (const p of e.pos) {
+            if (p === 'all') continue;
+            if (m.tags.has(p) && !expanded.has(p)) queue.push(p);
+            // Matching via a group (or the target itself) must also pull requires[target]; 'all' alone never does.
+            if (m.real.has(p) && !expanded.has(target)) queue.push(target);
+          }
         }
       }
       let grew = false;

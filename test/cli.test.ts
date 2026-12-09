@@ -84,3 +84,12 @@ test('usage errors exit 2; --help exits 0', (t) => {
   assert.equal(missing.code, 1);
   assert.match(missing.err, /^error: source not found/);
 });
+
+test('stats/build summary flags the cache prefix as below the minimum or eligible', (t) => {
+  const small = workspace(t, { 'x.ctx.md': SRC });
+  assert.match(cli(small.dir, 'stats', 'x.ctx.md').out, /cache prefix \d+ tok \(below 1024 min\) \|/);
+  const big = workspace(t, { 'x.ctx.md': SRC.replace('rules', 'rule '.repeat(1500)) });
+  const r = cli(big.dir, 'stats', 'x.ctx.md');
+  assert.match(r.out, /cache prefix \d+ tok \(eligible\) \|/);
+  assert.doesNotMatch(r.out, /below/);
+});

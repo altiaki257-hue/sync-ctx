@@ -220,3 +220,29 @@ test('validation errors write zero output files', (t) => {
   assert.throws(() => buildContext(file), /x\.ctx\.md:7: undeclared/);
   assert.equal(existsSync(ws.path('_ctx')), false);
 });
+
+test('requires[target] fires when the target matched only through a group; siblings without requires do not get it', (t) => {
+  const src = `${fm('groups:\n  ui: [a, b]\nrequires:\n  a: [shared]\n', '[a, b, c, shared]')}<!-- @sync: ui -->
+ui-block
+<!-- @end -->
+<!-- @sync: shared -->
+shared-block
+<!-- @end -->
+`;
+  const out = outputs(compileSrc(t, src));
+  assert.equal(out.a, 'ui-block\n\nshared-block\n');
+  assert.equal(out.b, 'ui-block\n');
+});
+
+test('an all-only preamble does not trigger requires[target]', (t) => {
+  const src = `${fm('requires:\n  a: [shared]\n', '[a, b, shared]')}<!-- @preamble: all -->
+rules
+<!-- @end -->
+<!-- @sync: shared -->
+shared-block
+<!-- @end -->
+`;
+  const out = outputs(compileSrc(t, src));
+  assert.equal(out.a, 'rules\n');
+  assert.equal(out.b, 'rules\n');
+});

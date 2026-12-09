@@ -36,7 +36,7 @@ export interface DiffResult {
 export function diffManifest(prev: Manifest | null, next: CompileResult, tokenizer: Tokenizer = estimateTokens): DiffResult {
   const targets: TargetDelta[] = [];
   for (const t of next.targets) {
-    const old = prev?.targets[t.target];
+    const old = prev && Object.hasOwn(prev.targets, t.target) ? prev.targets[t.target] : undefined;
     const base = { target: t.target, fullTokens: t.tokens };
     const toDelta = (b: (typeof t.blocks)[number]): BlockDelta => ({ key: b.key, hash: b.hash, tokens: b.tokens, text: b.text });
     if (!old) {
