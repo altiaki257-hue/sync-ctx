@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import {
@@ -11,7 +11,7 @@ import {
   type TargetOutput,
 } from './types.js';
 import { parseFrontmatter, splitFrontmatter } from './frontmatter.js';
-import { MAX_INCLUDE_BYTES, MAX_INCLUDE_DEPTH, escapesRoot, toPosix } from './includes.js';
+import { MAX_INCLUDE_BYTES, MAX_INCLUDE_DEPTH, MAX_TOTAL_EXPANDED_BYTES, escapesRoot, toPosix } from './includes.js';
 import { normalizeNewlines } from './markdown.js';
 import { parseBody, resolveMembership } from './parser.js';
 import { commonLeadingPieces, estimateTokens, renderTarget, sha256 } from './optimize.js';
@@ -55,7 +55,7 @@ export function compileContext(sourcePath: string, options: CompileOptions = {})
     file,
     dir: path.dirname(srcReal),
     sourceKey: file,
-    include: { rootReal, maxDepth: MAX_INCLUDE_DEPTH, maxBytes: MAX_INCLUDE_BYTES },
+    include: { rootReal, maxDepth: MAX_INCLUDE_DEPTH, maxBytes: MAX_INCLUDE_BYTES, maxTotalBytes: options.maxTotalExpandedBytes ?? MAX_TOTAL_EXPANDED_BYTES, usedBytes: 0 },
   });
   const members = resolveMembership(doc, fm);
   const compact = options.compact ?? fm.compact;
@@ -88,7 +88,7 @@ export function compileContext(sourcePath: string, options: CompileOptions = {})
       cacheEligible: sharedPrefixTokens >= cacheMin,
       dedupedBlocks: r.dedupedBlocks,
     };
-    const budget = fm.budgets.targets[target] ?? fm.budgets.default;
+    const budget = (Object.hasOwn(fm.budgets.targets, target) ? fm.budgets.targets[target] : undefined) ?? fm.budgets.default;
     if (budget) out.budget = budget;
     return out;
   });
@@ -242,12 +242,14 @@ export function buildContext(sourcePath: string, options: BuildOptions = {}): Bu
   }
 
   const removed: string[] = [];
+  const onDisk = new Set(readdirSync(outDir));
   const current = new Set(compiled.targets.map((t) => t.file));
   for (const [name, entry] of Object.entries(prev?.targets ?? {})) {
     const f = entry?.file;
     if (typeof f !== 'string' || !TARGET_FILE.test(f) || current.has(f)) continue;
     const stale = path.join(outDir, f);
-    if (existsSync(stale)) {
+    // Exact-case match: on case-insensitive filesystems existsSync('readme.md') is true for README.md.
+    if (onDisk.has(f)) {
       unlinkSync(stale);
       removed.push(name);
     }

@@ -34,6 +34,8 @@ export interface CompileOptions {
   tokenizer?: Tokenizer;
   /** Minimum shared prefix for `cacheEligible`. Default 1024 (smallest Anthropic prompt-cache prefix). */
   cacheMinTokens?: number;
+  /** Cap on cumulative bytes of all expanded includes. Default 2 MiB. */
+  maxTotalExpandedBytes?: number;
 }
 
 export interface BuildOptions extends CompileOptions {

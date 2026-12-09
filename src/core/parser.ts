@@ -225,7 +225,7 @@ export function resolveMembership(doc: ParsedDoc, fm: Frontmatter): Map<string, 
         const tag = queue.pop() as string;
         if (expanded.has(tag)) continue;
         expanded.add(tag);
-        for (const dep of fm.requires[tag] ?? []) {
+        for (const dep of Object.hasOwn(fm.requires, tag) ? (fm.requires[tag] as string[]) : []) {
           if (!m.tags.has(dep)) {
             m.tags.add(dep);
             grew = true;

@@ -254,7 +254,7 @@ export function parseFrontmatter(lines: FmLine[], file: string): Frontmatter {
         fail(requireLines.get(cycle[0] as string) ?? requiresEntry.line, `circular requires: ${cycle.join(' -> ')}`);
       }
       state.set(n, 1);
-      for (const c of requires[n] ?? []) visit(c, [...trail, n]);
+      for (const c of (Object.hasOwn(requires, n) ? requires[n] : []) as string[]) visit(c, [...trail, n]);
       state.set(n, 2);
     };
     for (const k of Object.keys(requires)) visit(k, []);

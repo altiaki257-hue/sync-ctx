@@ -5,11 +5,16 @@ import { DIRECTIVE_LIKE, FenceTracker, normalizeNewlines, parseHeading, slugify,
 
 export const MAX_INCLUDE_BYTES = 512 * 1024;
 export const MAX_INCLUDE_DEPTH = 8;
+export const MAX_TOTAL_EXPANDED_BYTES = 2 * 1024 * 1024;
 
 export interface IncludeContext {
   rootReal: string;
   maxDepth: number;
   maxBytes: number;
+  /** Cumulative cap on bytes read across all (nested) includes of one compilation. */
+  maxTotalBytes?: number;
+  /** Running total; mutated during expansion. */
+  usedBytes?: number;
 }
 
 export interface IncludeSpec {
@@ -68,7 +73,8 @@ export function parseIncludeSpec(arg: string, site: Site): IncludeSpec {
 const SECRET_BASENAMES = [/^\.env/i, /\.key$/i, /\.pem$/i, /\.p12$/i, /^settings\.local\.json$/i, /^credentials/i];
 
 export function isSecretPath(posixPath: string): boolean {
-  const segments = posixPath.split('/').filter(Boolean);
+  // Windows silently drops trailing dots/spaces from names, so `.env.` opens `.env`.
+  const segments = posixPath.split('/').map((s) => s.replace(/[. ]+$/, '')).filter(Boolean);
   if (segments.some((s) => s.toLowerCase() === '.git')) return true;
   const base = segments[segments.length - 1] ?? '';
   return SECRET_BASENAMES.some((re) => re.test(base));
@@ -87,6 +93,8 @@ export function resolveSafePath(p: string, fromDir: string, ctx: IncludeContext,
   if (path.isAbsolute(p) || path.win32.isAbsolute(p) || path.posix.isAbsolute(p) || /^[A-Za-z]:/.test(p)) {
     fail(site, 'INCLUDE_ABSOLUTE', `absolute include paths are not allowed: ${p}`);
   }
+  // ':' is never valid in a Windows path segment except as a drive or NTFS alternate-data-stream marker (`id.key::$DATA`).
+  if (p.includes(':')) fail(site, 'INCLUDE_PATH', `":" is not allowed in include paths: ${p}`);
   const normalized = p.replace(/\\/g, '/');
   const resolved = path.resolve(fromDir, normalized);
   const rel = path.relative(ctx.rootReal, resolved);
@@ -94,7 +102,8 @@ export function resolveSafePath(p: string, fromDir: string, ctx: IncludeContext,
   if (isSecretPath(normalized) || isSecretPath(toPosix(rel))) fail(site, 'INCLUDE_SECRET', `refusing secret-shaped path: ${p}`);
   let real: string;
   try {
-    real = realpathSync(resolved);
+    // native variant expands Windows 8.3 short names so the secret/root checks see the canonical name.
+    real = (realpathSync.native ?? realpathSync)(resolved);
   } catch {
     return fail(site, 'INCLUDE_MISSING', `include not found: ${p}`);
   }
@@ -162,6 +171,10 @@ export function resolveInclude(arg: string, fromDir: string, ctx: IncludeContext
     if (b > all.length) fail(site, 'INCLUDE_RANGE', `line range L${a}-L${b} out of bounds (${rel} has ${all.length} lines)`);
     offset = a - 1;
     lines = all.slice(a - 1, b);
+  }
+  if (ctx.maxTotalBytes !== undefined) {
+    ctx.usedBytes = (ctx.usedBytes ?? 0) + Buffer.byteLength(lines.join('\n'), 'utf8');
+    if (ctx.usedBytes > ctx.maxTotalBytes) fail(site, 'INCLUDE_LIMIT', `total expanded include size exceeds ${ctx.maxTotalBytes} bytes`);
   }
   return { key, rel, lines: expandIncludes(lines, path.dirname(real), ctx, rel, offset, [...stack, key]) };
 }

@@ -66,7 +66,7 @@ $ sync-ctx stats test/fixtures/demo/team.ctx.md
 target    tok  blocks  prefix  ratio  dedup  budget
 planner   299       3      89  30%        0  s4000
 ...
-master 983 tok x4 -> 1535 tok, saved 2397 (61%) | cache prefix 89 tok | dedup 0 | untagged 2
+master 982 tok x4 -> 1517 tok, saved 2411 (61.4%) | cache prefix 89 tok | dedup 0 | untagged 2
 ```
 
 Exit codes: 0 ok, 1 compile/IO error (stderr `error: file:line: ...`), 2 usage.

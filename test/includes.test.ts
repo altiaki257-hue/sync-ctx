@@ -167,3 +167,27 @@ test('include errors carry the including file and line', (t) => {
   const file = ws.write('x.ctx.md', `${fm('', '[a]')}<!-- @sync: a -->\n@include docs/a.md\n<!-- @end -->\n`);
   assert.throws(() => compileContext(file), /docs\/a\.md:2: include not found: missing\.md/);
 });
+
+for (const p of ['.git::$INDEX_ALLOCATION/config', 'id.key::$DATA', 'settings.local.json::$DATA', 'notes.md:stream']) {
+  test(`rejects NTFS alternate data stream path ${p}`, (t) => {
+    rejects(t, `@include ${p}`, { 'notes.md': 'x\n' }, 'INCLUDE_PATH');
+  });
+}
+
+for (const p of ['.env.', '.env ', 'id.key.', 'settings.local.json ', 'sub/.git./config', 'credentials.. .']) {
+  test(`rejects trailing dot/space secret variant ${JSON.stringify(p)}`, (t) => {
+    rejects(t, `@include ${p}`, { '.env': 'S=1\n', 'id.key': 'k\n', 'settings.local.json': '{}\n', 'credentials': 'c\n' }, 'INCLUDE_SECRET');
+  });
+}
+
+test('total expanded include size is capped across exponential fan-out', (t) => {
+  const files: Record<string, string> = { 'l7.md': 'leaf line of text\n' };
+  for (let i = 6; i >= 0; i--) files[`l${i}.md`] = `@include l${i + 1}.md\n@include l${i + 1}.md\n`;
+  const ws = workspace(t, files);
+  const file = ws.write('x.ctx.md', `${fm('', '[a]')}<!-- @sync: a -->\n@include l0.md\n<!-- @end -->\n`);
+  assert.ok(compileContext(file, { header: false }).targets[0]!.content.length > 0);
+  assert.throws(
+    () => compileContext(file, { header: false, maxTotalExpandedBytes: 200 }),
+    (e: unknown) => e instanceof SyncCtxError && e.code === 'INCLUDE_LIMIT' && /l\d\.md:\d/.test(e.message + String(e.file)),
+  );
+});

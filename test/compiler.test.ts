@@ -126,3 +126,21 @@ test('source outside an explicit root is rejected', (t) => {
   const ws = workspace(t, { 'a/x.ctx.md': SRC, 'b/.keep': '' });
   assert.throws(() => compileContext(ws.path('a/x.ctx.md'), { root: ws.path('b') }), (e: unknown) => e instanceof SyncCtxError && e.code === 'SOURCE_OUTSIDE_ROOT');
 });
+
+test('stale cleanup never deletes a differently-cased file named by a tampered manifest', (t) => {
+  const ws = workspace(t, { 'x.ctx.md': SRC, '_ctx/README.md': 'keep me\n' });
+  const file = ws.path('x.ctx.md');
+  buildContext(file);
+  const m = readManifest(ws.path('_ctx'))!;
+  (m.targets as Record<string, unknown>).ghost = { file: 'readme.md', sha: '', tokens: 0, blocks: [] };
+  writeFileSync(ws.path('_ctx/manifest.json'), JSON.stringify(m));
+  const r = buildContext(file);
+  assert.ok(!r.removed.includes('ghost'));
+  assert.equal(readFileSync(ws.path('_ctx/README.md'), 'utf8'), 'keep me\n');
+});
+
+test('tags named after Object.prototype members do not throw raw TypeErrors', (t) => {
+  const src = `${fm('requires:\n  b: [constructor]\nbudgets:\n  default: 100000\n', '[constructor, b]')}<!-- @sync: b -->\nhello\n<!-- @end -->\n`;
+  const out = compileSrc(t, src, { header: false });
+  assert.deepEqual(out.targets.map((x) => x.target), ['constructor', 'b']);
+});
