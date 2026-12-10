@@ -7,7 +7,7 @@ import { formatDeltaText } from "../shared/deltaFormat";
 import { DEFAULT_INJECT_BYTES } from "../shared/settings";
 import { BaselineStore, sliceWarnings, targetManifest } from "./baseline";
 import { discoverSourcesWithMeta } from "./discovery";
-import { PluginRpcError, errnoCode, fsFailure } from "./errors";
+import { PluginRpcError, coreMessage, describeFailure, errnoCode, fsFailure } from "./errors";
 import { inspectText, sha12 } from "./inspectView";
 import { KeyedMutex } from "./mutex";
 import { foldKey, isInside, realpath, safeRelFile, toPosix } from "./paths";
@@ -63,8 +63,6 @@ const changeCount = (d: TargetDelta): number => d.added.length + d.modified.leng
  * preferred update (`resend` stays false); its exact size does not matter here.
  */
 const LIVE_SESSION = { historyTokens: 1 };
-
-const describe = (err: unknown): string => (err instanceof SyncCtxError ? `${err.code}: ${err.message}` : err instanceof Error ? err.message : String(err));
 
 /**
  * I3: `_ctx` is the only directory `build` may write. Verified after it exists, so a `_ctx` junction/symlink that
@@ -134,7 +132,7 @@ export class SyncCtxService {
             cacheEligible: c.stats.cacheEligible,
           };
         } catch (err) {
-          return { relPath: d.rel, targets: [], totalTokens: 0, savingsPct: 0, sharedPrefixTokens: 0, cacheEligible: false, error: describe(err) };
+          return { relPath: d.rel, targets: [], totalTokens: 0, savingsPct: 0, sharedPrefixTokens: 0, cacheEligible: false, error: describeFailure(err, d.rel) };
         }
       }),
     };
@@ -147,8 +145,8 @@ export class SyncCtxService {
     try {
       return inspectText(root, src.abs, snap.text);
     } catch (err) {
-      if (err instanceof SyncCtxError) throw new PluginRpcError("COMPILE_ERROR", err.message, err.code);
-      throw err;
+      if (err instanceof SyncCtxError) throw new PluginRpcError("COMPILE_ERROR", coreMessage(err, src.rel), err.code);
+      throw fsFailure(err, src.rel);
     }
   }
 
@@ -178,7 +176,7 @@ export class SyncCtxService {
           warnings: r.compiled.warnings,
         };
       } catch (err) {
-        if (err instanceof SyncCtxError) throw new PluginRpcError("COMPILE_ERROR", err.message, err.code);
+        if (err instanceof SyncCtxError) throw new PluginRpcError("COMPILE_ERROR", coreMessage(err, src.rel), err.code);
         if (errnoCode(err) === "EBUSY" || errnoCode(err) === "EPERM") throw new PluginRpcError("BUSY", "a file is locked by another process");
         throw fsFailure(err, input.source);
       }

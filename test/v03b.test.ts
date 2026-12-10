@@ -334,8 +334,8 @@ test('O12: a later include contained in an earlier whole-file include becomes an
   const src = `${fm('', '[a]')}## Full\n<!-- @sync: a -->\n@include doc.md\n<!-- @end -->\n## Again\n<!-- @sync: a -->\n@include doc.md#Sub\n<!-- @end -->\n## Range\n<!-- @sync: a -->\n@include doc.md:L5-L8\n<!-- @end -->\n`;
   const r = compileSrc(t, src, {}, { 'doc.md': DOC });
   const out = outputs(r).a!;
-  assert.match(out, /## Again\n\n\(see doc\.md L5-9 above, under "Full"\)\n/);
-  assert.match(out, /## Range\n\n\(see doc\.md L5-8 above, under "Full"\)\n/);
+  assert.match(out, /## Again\n\n\(see doc\.md#Sub above, under "Full"\)\n/);
+  assert.match(out, /## Range\n\n\(see doc\.md:L5-L8 above, under "Full"\)\n/);
   assert.equal(out.match(/Sub body line one/g)?.length, 1);
   assert.equal(r.targets[0]!.dedupedBlocks, 2);
   const warns = r.warnings.filter((w) => w.code === 'DEDUPED');
@@ -347,11 +347,17 @@ test('O12: a later include contained in an earlier whole-file include becomes an
 test('O12: same-section containment omits the section label; :outline never suppresses a raw range', (t) => {
   const same = `${fm('', '[a]')}<!-- @sync: a -->\n@include doc.md\n\n@include doc.md:L7-L8\n<!-- @end -->\n`;
   const out = outputs(compileSrc(t, same, {}, { 'doc.md': DOC })).a!;
-  assert.match(out, /\n\(see doc\.md L7-8 above\)\n$/);
+  assert.match(out, /\n\(see doc\.md:L7-L8 above\)\n$/);
   const outline = `${fm('', '[a]')}<!-- @sync: a -->\n@include doc.md:outline\n\n@include doc.md:L1-L5\n<!-- @end -->\n`;
   const r = compileSrc(t, outline, {}, { 'doc.md': DOC });
   assert.match(outputs(r).a!, /Intro line\./);
   assert.equal(r.targets[0]!.dedupedBlocks, 0);
+});
+
+test('M3: a contained #Heading include is pointed to by its heading, with no line numbers', (t) => {
+  const src = `${fm('', '[a]')}## Full\n<!-- @sync: a -->\n@include api.md\n<!-- @end -->\n## Again\n<!-- @sync: a -->\n@include api.md#Endpoints\n<!-- @end -->\n`;
+  const out = outputs(compileSrc(t, src, {}, { 'api.md': '# API\n\n## Endpoints\n\nGET /items\n' })).a!;
+  assert.ok(out.endsWith('## Again\n\n(see api.md#Endpoints above, under "Full")\n'), out);
 });
 
 test('N1: capitalized directive without a colon is malformed; prose @synchronized and @end-of-life pass', (t) => {

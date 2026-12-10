@@ -9,6 +9,7 @@ import { BaselineStore } from "../server/baseline";
 import { createOpenBeforeHook, type InjectSettings } from "../server/hooks";
 import { safeRelFile } from "../server/paths";
 import { SyncCtxService } from "../server/service";
+import { WatcherHub, type WatchEvent } from "../server/watcher";
 import { FIXTURE, makeWorkspace } from "./helpers";
 
 const SLICE = "docs/team.ctx.md#a";
@@ -171,6 +172,94 @@ test("an unexpected failure still strips the prior slice", async () => {
     const out = (await hook(reopen(f))) as Out;
     assert.deepEqual(out?.appendSystemPrompt, ["keep"]);
   } finally {
+    f.cleanup();
+  }
+});
+
+test("a header: false source still gets the sync-ctx marker, so its slice is stripped when the selection is cleared", async () => {
+  const f = makeWorkspace(FIXTURE.replace("targets: [a, b]", "targets: [a, b]\nheader: false"));
+  try {
+    const { hook } = setup(f);
+    const first = (await hook(mk(f, { appendSystemPrompt: ["keep"] }))) as Out;
+    assert.match(first!.appendSystemPrompt![1]!, /<!-- sync-ctx a [0-9a-f]{12} docs\/team\.ctx\.md -->/);
+    const cleared = (await hook(mk(f, { metadata: {}, appendSystemPrompt: first!.appendSystemPrompt }))) as Out;
+    assert.deepEqual(cleared?.appendSystemPrompt, ["keep"]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("an open without a workspaceId strips a prior slice; a history open is left alone", async () => {
+  const f = makeWorkspace();
+  try {
+    const { hook } = setup(f);
+    const out = (await hook(reopen(f, { workspaceId: undefined }))) as Out;
+    assert.deepEqual(out?.appendSystemPrompt, ["keep"]);
+    assert.equal(await hook(reopen(f, { workspaceId: undefined, purpose: "history" })), undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("list, inspect, build and watch errors carry no absolute host path", async (t) => {
+  const f = makeWorkspace("---\ntargets: [a]\n---\n<!-- @sync: a -->\n@include inc.md\n<!-- @end -->\n");
+  const inc = path.join(f.root, "docs", "inc.md");
+  writeFileSync(inc, "text\n");
+  const hub = new WatcherHub({
+    intervalMs: 10,
+    discover: () => {
+      throw Object.assign(new Error(`EACCES: permission denied, scandir '${f.root}'`), { code: "EACCES" });
+    },
+  });
+  const svc = new SyncCtxService({ hub });
+  const ids = { workspaceId: "ws1", source: "docs/team.ctx.md" };
+  const clean = (text: string): void => assert.ok(!text.includes(f.root) && !/[A-Za-z]:[\\/]|\/etc\//.test(text), text);
+  const check = async (expected: RegExp): Promise<void> => {
+    const listed = (await svc.list(f.resolver, { workspaceId: "ws1" })).sources[0]!.error!;
+    assert.match(listed, expected);
+    clean(listed);
+    for (const call of [() => svc.inspect(f.resolver, ids), () => svc.build(f.resolver, ids)]) {
+      await assert.rejects(call(), (err: Error) => {
+        assert.match(err.message, expected);
+        clean(err.message);
+        return true;
+      });
+    }
+  };
+  const failInclude = (error: Error): (() => void) => {
+    const real = fs.readFileSync;
+    const m = t.mock.method(fs, "readFileSync", ((p: never, o: never) => {
+      if (String(p).endsWith("inc.md")) throw error;
+      return real(p, o);
+    }) as typeof fs.readFileSync);
+    syncBuiltinESMExports();
+    return () => {
+      m.mock.restore();
+      syncBuiltinESMExports();
+    };
+  };
+  let restore = (): void => {};
+  try {
+    restore = failInclude(Object.assign(new Error(`EIO: i/o error, read '${inc}'`), { code: "EIO" }));
+    await check(/could not read docs\/team\.ctx\.md \(EIO\)/);
+    restore();
+    restore = failInclude(new SyncCtxError("TOO_LARGE", `bad ${inc}`, inc, 3));
+    await check(/docs\/team\.ctx\.md:3: bad <absolute path>/);
+    restore();
+    writeFileSync(f.src, "---\ntargets: [a]\n---\n<!-- @sync: a -->\n@include /etc/passwd\n<!-- @end -->\n");
+    await check(/docs\/team\.ctx\.md:5: absolute include paths are not allowed: <absolute path>/);
+
+    const events: WatchEvent[] = [];
+    await svc.watch(f.resolver, "ws1", (e) => events.push(e));
+    const end = Date.now() + 3000;
+    while (events.length === 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+    const event = events[0];
+    assert.ok(event?.type === "error");
+    assert.match(event.message, /the workspace is locked or not accessible/);
+    clean(event.message);
+  } finally {
+    restore();
+    svc.dispose();
     f.cleanup();
   }
 });

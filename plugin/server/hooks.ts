@@ -102,7 +102,8 @@ export function createOpenBeforeHook(deps: OpenHookDeps): (request: PluginSessio
     for (let attempt = 0; ; attempt++) {
       try {
         // Q9: another target's hard-budget overrun must not keep this agent from getting its own slice.
-        return { compiled: compileContext(abs, { root, budgetTargets: [target] }) };
+        // `header: true` overrides a source's `header: false`: `stripPrior` finds earlier slices by that marker.
+        return { compiled: compileContext(abs, { root, budgetTargets: [target], header: true }) };
       } catch (err) {
         const busy = errnoCode(err) === "EBUSY" || errnoCode(err) === "EPERM";
         if (!busy) return { error: err };
@@ -117,7 +118,7 @@ export function createOpenBeforeHook(deps: OpenHookDeps): (request: PluginSessio
 
   async function run(request: PluginSessionOpenRequest, selected: (s: Selected) => void): Promise<OpenHookResult> {
     if (request.purpose === "history") return undefined;
-    if (!request.workspaceId) return undefined;
+    if (!request.workspaceId) return stripPrior(request);
     const workspaceId = request.workspaceId;
 
     // Explicit selection only: `metadata` beats `labels`, and a present-but-invalid metadata value does not fall back.

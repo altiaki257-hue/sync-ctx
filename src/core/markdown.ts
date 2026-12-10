@@ -194,8 +194,18 @@ export function compactGfmTable(lines: readonly string[]): string[] {
   return after && JSON.stringify(after) === JSON.stringify(before) ? out : lines.slice();
 }
 
+const INLINE_CODE = /(`+).*?\1/g;
+
 export function stripInlineCode(line: string): string {
-  return line.replace(/(`+).*?\1/g, '');
+  return line.replace(INLINE_CODE, '');
+}
+
+/**
+ * Same-length mask of inline code spans, so marker positions still index the original line. Every comment scanner
+ * must use this: one that sees a `-->` inside backticks while another does not leaks hidden comment text.
+ */
+export function maskInlineCode(line: string): string {
+  return line.replace(INLINE_CODE, (m) => 'x'.repeat(m.length));
 }
 
 export function normalizeNewlines(text: string): string {
@@ -229,7 +239,7 @@ export class CommentTracker {
     for (let j = lines.length - 1; j >= 0; j--) {
       const l = lines[j] as string;
       const wall = matchFenceOpen(l) !== null || (barrier?.(l) ?? false);
-      this.closesAt[j] = wall ? 0 : stripInlineCode(l).includes('-->') ? 1 : (this.closesAt[j + 1] as number);
+      this.closesAt[j] = wall ? 0 : maskInlineCode(l).includes('-->') ? 1 : (this.closesAt[j + 1] as number);
     }
   }
 
@@ -244,7 +254,7 @@ export class CommentTracker {
    */
   step(line: string, i: number): boolean {
     const wasIn = this.openAt !== null;
-    const s = stripInlineCode(line);
+    const s = maskInlineCode(line);
     let pos = 0;
     let inside = wasIn;
     for (;;) {

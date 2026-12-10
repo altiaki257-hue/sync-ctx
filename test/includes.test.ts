@@ -180,6 +180,14 @@ for (const p of ['.env.', '.env ', 'id.key.', 'settings.local.json ', 'sub/.git.
   });
 }
 
+for (const p of ['.npmrc', '.netrc', 'id_rsa', 'keys/id_ed25519', 'id_ecdsa', 'id_dsa', 'cert.pfx', '.npmrc.']) {
+  test(`rejects credential file ${p}`, (t) => {
+    // The files exist, so only the secret check can produce this error.
+    const names = ['.npmrc', '.netrc', 'id_rsa', 'keys/id_ed25519', 'id_ecdsa', 'id_dsa', 'cert.pfx'];
+    rejects(t, `@include ${p}`, Object.fromEntries(names.map((n) => [n, 'x\n'])), 'INCLUDE_SECRET');
+  });
+}
+
 test('total expanded include size is capped across exponential fan-out', (t) => {
   const files: Record<string, string> = { 'l7.md': 'leaf line of text\n' };
   for (let i = 6; i >= 0; i--) files[`l${i}.md`] = `@include l${i + 1}.md\n@include l${i + 1}.md\n`;

@@ -14,8 +14,9 @@ writes nothing.
   are rejected; paths are resolved with the native real path before the check.
 - **Windows path tricks.** NTFS alternate data streams, trailing dots or spaces, and
   8.3 short names are rejected or resolved to their real path before the root check.
-- **Secret paths.** `.env*`, `*.key`, `*.pem`, `*.p12`, `settings.local.json`,
-  `credentials*` and `.git/**` are never included.
+- **Secret paths.** `.env*`, `*.key`, `*.pem`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`,
+  `id_ecdsa`, `id_dsa`, `.npmrc`, `.netrc`, `settings.local.json`, `credentials*` and `.git/**`
+  are never included.
 - **Size and depth caps.** 512 KiB per included file, 2 MiB cumulative expanded
   output, include depth 8, no include cycles.
 

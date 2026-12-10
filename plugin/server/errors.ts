@@ -1,3 +1,6 @@
+import { SyncCtxError } from "sync-ctx/core";
+import { safeRelFile } from "./paths";
+
 export type PluginErrorCode =
   | "WORKSPACE_UNKNOWN"
   | "WORKSPACE_ARCHIVED"
@@ -37,6 +40,22 @@ export class PluginRpcError extends Error {
 export function errnoCode(err: unknown): string {
   const code = (err as { code?: unknown } | null)?.code;
   return typeof code === "string" ? code : "";
+}
+
+// A drive, UNC or rooted path start. The rest of the text goes with it, because host paths may contain spaces.
+const ABSOLUTE_PATH = /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|(?<=^|[\s"'(=])[\\/]{1,2}(?=[^\s\\/*>])).*/s;
+
+/** A core error without host paths: its file can be absolute, and its detail can echo an absolute `@include`. */
+export function coreMessage(err: SyncCtxError, source: string): string {
+  const line = err.line ? `:${err.line}` : "";
+  return `${safeRelFile(err.file, source)}${line}: ${err.detail.replace(ABSOLUTE_PATH, "<absolute path>")}`;
+}
+
+/** Client-safe one-line text for any failure on `source`; a non-core error's own message is never forwarded. */
+export function describeFailure(err: unknown, source: string): string {
+  if (err instanceof SyncCtxError) return `${err.code}: ${coreMessage(err, source)}`;
+  const typed = fsFailure(err, source);
+  return typed instanceof PluginRpcError ? typed.message : `could not process ${source}`;
 }
 
 /**

@@ -19,7 +19,7 @@ dependencies; Node 24+.
 - Exact symbol slice (`@include src/core/compiler.ts#buildContext`): **87.3% fewer tokens** (3,979 -> 506 tok, byte-exact verbatim leaf; `stats --no-header`).
 - Mid-flight 1-bullet edit in a 913-tok block (`Send delta`, or `diffManifest` with a baseline that keeps block text): **95.4% fewer delta tokens** (913 -> 42 tok, sha256-verified unit edits). `sync-ctx diff` resends the whole changed block.
 - Overhead: 0 runtime npm dependencies in `sync-ctx/core`; 0 idle tokens and 0 MCP tool schemas added to Paseo agents (unselected agents are untouched).
-- Safety/tests: 260 passing automated tests (191 core/CLI + 69 plugin); CI on Ubuntu + Windows (Node 24); fail-closed path/ADS/8.3/symlink/secret/size boundaries ([SECURITY.md](SECURITY.md)).
+- Safety/tests: 274 passing automated tests (202 core/CLI + 72 plugin); CI on Ubuntu + Windows (Node 24); fail-closed path/ADS/8.3/symlink/secret/size boundaries ([SECURITY.md](SECURITY.md)).
 
 **Worth adding if:** you dispatch 2+ subagents/lanes sharing overlapping rules/specs/contracts, want shared prompt-cache prefixes without rewriting briefs N times, or want minimal mid-flight delta updates instead of resending full docs.
 
@@ -85,8 +85,9 @@ and `basePrefixTokens` counts stable content (system prompt, tools) that precede
 slice in the cached prefix. Default: 1024 tokens, no base prefix. Unknown models fail.
 
 Includes are confined to `--root` (default: the source's directory): no absolute,
-UNC, `..`-escaping or symlink-escaping paths; no `.env*`, `*.key`, `*.pem`, `*.p12`,
-`settings.local.json`, `credentials*`, `.git/**`; max 512 KiB per file, depth 8, no cycles.
+UNC, `..`-escaping or symlink-escaping paths; no `.env*`, `*.key`, `*.pem`, `*.p12`, `*.pfx`,
+`id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`, `.npmrc`, `.netrc`, `settings.local.json`,
+`credentials*`, `.git/**`; max 512 KiB per file, depth 8, no cycles.
 
 ## Output optimizations
 

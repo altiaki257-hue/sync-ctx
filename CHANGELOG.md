@@ -22,6 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - Zero-loss hardening of comment handling, includes, per-target rendering, heading re-emission,
   outlines, delta framing and output freshness checks.
+- SSH private key names, `.npmrc`, `.netrc` and `*.pfx` are blocked from `@include`.
+- Paseo plugin: panel and watch errors no longer show absolute host paths.
 
 ## [0.2.0] - 2026-12-10
 

@@ -1,5 +1,5 @@
 import { SyncCtxError, type Frontmatter, type Section } from './types.js';
-import { CommentTracker, DIRECTIVE_LIKE, DIRECTIVE_TYPO, FenceTracker, parseHeading, shiftHeadings, stripInlineCode } from './markdown.js';
+import { CommentTracker, DIRECTIVE_LIKE, DIRECTIVE_TYPO, FenceTracker, maskInlineCode, parseHeading, shiftHeadings, stripInlineCode } from './markdown.js';
 import { matchInclude, resolveInclude, type IncludeContext, type IncludeSpan } from './includes.js';
 
 export interface Expr {
@@ -85,7 +85,7 @@ const MARKDOWN_EXT = /\.(?:md|mdx|markdown)$/i;
 /** `inside`: the line starts inside a comment. `stillOpen`: a comment is still open after it. */
 function hasTextOutsideComments(line: string, inside: boolean, stillOpen: boolean): boolean {
   // Inline code is masked, not removed: it is content, and a `<!--` inside it is literal.
-  let s = line.replace(/(`+).*?\1/g, (m) => 'x'.repeat(m.length));
+  let s = maskInlineCode(line);
   if (inside) {
     const end = s.indexOf('-->');
     if (end < 0) return false;

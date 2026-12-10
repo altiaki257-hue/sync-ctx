@@ -42,6 +42,8 @@ export interface IncludeSpan {
   endLine: number;
   /** `:outline` text is derived, not a raw span, so it never contains or is contained by another include. */
   isOutline?: boolean;
+  /** The include's selector as written (`#Heading`, `#symbol`, `:L5-L9`, or `''` for a whole file). */
+  selector?: string;
 }
 
 export interface IncludeResult {
@@ -95,7 +97,17 @@ export function parseIncludeSpec(arg: string, site: Site): IncludeSpec {
   return spec;
 }
 
-const SECRET_BASENAMES = [/^\.env/i, /\.key$/i, /\.pem$/i, /\.p12$/i, /^settings\.local\.json$/i, /^credentials/i];
+const SECRET_BASENAMES = [
+  /^\.env/i,
+  /\.key$/i,
+  /\.pem$/i,
+  /\.p12$/i,
+  /\.pfx$/i,
+  /^id_(?:rsa|ed25519|ecdsa|dsa)$/i,
+  /^\.(?:npmrc|netrc)$/i,
+  /^settings\.local\.json$/i,
+  /^credentials/i,
+];
 
 export function isSecretPath(posixPath: string): boolean {
   // Windows silently drops trailing dots/spaces from names, so `.env.` opens `.env`.
@@ -252,7 +264,8 @@ export function resolveInclude(arg: string, fromDir: string, ctx: IncludeContext
     ctx.usedBytes = (ctx.usedBytes ?? 0) + Buffer.byteLength(lines.join('\n'), 'utf8');
     if (ctx.usedBytes > ctx.maxTotalBytes) fail(site, 'INCLUDE_LIMIT', `total expanded include size exceeds ${ctx.maxTotalBytes} bytes`);
   }
-  const span: IncludeSpan = { rel, startLine: offset + 1, endLine: end };
+  // Unlike `key`, the heading is not slugified, so a pointer reads like the source's own include.
+  const span: IncludeSpan = { rel, startLine: offset + 1, endLine: end, selector: spec.heading ? `#${spec.heading}` : selector };
   // Fenced code is a verbatim leaf: `@include`, sync directives and ``` inside its strings or docstrings are program text.
   const isCode = symbolMode || (!spec.heading && !PLAIN_TEXT_EXT.test(rel));
   if (!isCode) return { key, rel, lines: expandIncludes(lines, path.dirname(real), ctx, rel, offset, [...stack, key]), span };

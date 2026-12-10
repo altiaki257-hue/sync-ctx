@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { BlockRecord, Section, Tokenizer } from './types.js';
-import { CommentTracker, FenceTracker, compactGfmTable, findGfmTables } from './markdown.js';
+import { CommentTracker, FenceTracker, compactGfmTable, findGfmTables, maskInlineCode } from './markdown.js';
 import { levelsMatch, type HeadingNode, type Membership, type ParsedDoc } from './parser.js';
 
 /**
@@ -50,51 +50,30 @@ interface StripResult {
 
 /** Removes closed HTML comments outside inline code; an opener with no closer anywhere later stays literal. */
 function stripComments(line: string, inComment: boolean, closesLater: () => boolean): StripResult {
+  // Markers are located in the mask (as CommentTracker does); output is always sliced from the original line.
+  const masked = maskInlineCode(line);
   let out = '';
   let i = 0;
   let removed = false;
   if (inComment) {
-    const end = line.indexOf('-->');
+    const end = masked.indexOf('-->');
     if (end < 0) return { text: '', open: true, removed: true };
     i = end + 3;
     removed = true;
   }
-  while (i < line.length) {
-    if (line[i] === '`') {
-      let run = 1;
-      while (line[i + run] === '`') run++;
-      const fence = '`'.repeat(run);
-      let close = line.indexOf(fence, i + run);
-      while (close >= 0 && line[close + run] === '`') {
-        let j = close;
-        while (line[j] === '`') j++;
-        close = line.indexOf(fence, j);
-      }
-      if (close >= 0) {
-        out += line.slice(i, close + run);
-        i = close + run;
-      } else {
-        out += fence;
-        i += run;
-      }
+  for (let start = masked.indexOf('<!--', i); start >= 0; start = masked.indexOf('<!--', i)) {
+    out += line.slice(i, start);
+    const end = masked.indexOf('-->', start + 4);
+    if (end >= 0) {
+      removed = true;
+      i = end + 3;
       continue;
     }
-    if (line.startsWith('<!--', i)) {
-      const end = line.indexOf('-->', i + 4);
-      if (end >= 0) {
-        removed = true;
-        i = end + 3;
-        continue;
-      }
-      if (closesLater()) return { text: out, open: true, removed: true };
-      out += '<!--';
-      i += 4;
-      continue;
-    }
-    out += line[i];
-    i++;
+    if (closesLater()) return { text: out, open: true, removed: true };
+    out += '<!--';
+    i = start + 4;
   }
-  return { text: out, open: false, removed };
+  return { text: out + line.slice(i), open: false, removed };
 }
 
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
@@ -261,20 +240,27 @@ export function renderTarget(doc: ParsedDoc, m: Membership, includeUntagged: boo
         const under = label(first);
         text = under ? `(see identical block${under.slice(1)} above)` : '(see identical block above)';
       } else if (host && span) {
-        text = `(see ${span.rel} L${span.startLine}-${span.endLine} above${label(host)})`;
+        // The pointer names the include as written: compacted output prints no line numbers to look up.
+        text = `(see ${span.rel}${span.selector ?? ''} above${label(host)})`;
       } else {
         if (!first) seen.set(dk, { path, section });
         if (span) spans.push({ ...span, line: c.line, path, section });
       }
       let kept = 0;
       while (kept < open.length && kept < crumbs.length && (open[kept] as HeadingNode).id === (crumbs[kept] as HeadingNode).id) kept++;
+      // A deeper heading is on screen (from the preamble) but this chunk belongs to its ancestor: repeat the ancestor.
+      const reopen = kept === crumbs.length && open.length > kept && kept > 0;
       open.length = kept;
-      for (const h of crumbs.slice(kept)) {
-        open.push(h);
+      const emit = (h: HeadingNode): void => {
         const line = headingLine(h);
         pieces.push(line);
         lines.push(h.line);
         structure.push(line);
+      };
+      if (reopen) emit(crumbs[kept - 1] as HeadingNode);
+      for (const h of crumbs.slice(kept)) {
+        open.push(h);
+        emit(h);
       }
       pieces.push(text);
       lines.push(c.line);

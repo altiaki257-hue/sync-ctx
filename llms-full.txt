@@ -147,7 +147,7 @@ Requires Paseo 0.20.2+; tested on Windows only. See plugin/OVERVIEW.md.
 
 ## Security boundaries
 - Source and includes are confined to the root: no absolute, UNC, `..`-escaping or symlink-escaping paths, no NTFS alternate data streams; 8.3 short names are resolved first.
-- Never included: `.env*`, `*.key`, `*.pem`, `*.p12`, `settings.local.json`, `credentials*`, `.git/**`.
+- Never included: `.env*`, `*.key`, `*.pem`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`, `.npmrc`, `.netrc`, `settings.local.json`, `credentials*`, `.git/**`.
 - Caps: 512 KiB per file, 2 MiB cumulative expansion, include depth 8, no cycles.
 - Compile errors write nothing. The core has no network access. Details and private reporting: SECURITY.md.
 

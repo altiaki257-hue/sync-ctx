@@ -2,6 +2,7 @@ import { statSync } from "node:fs";
 import path from "node:path";
 import { inspectContext } from "sync-ctx/core";
 import { discoverSources, type DiscoveredSource } from "./discovery";
+import { describeFailure } from "./errors";
 import { foldKey, realpath } from "./paths";
 
 export type WatchEvent = { type: "changed"; sources: string[]; at: number } | { type: "error"; message: string };
@@ -161,7 +162,7 @@ export class WatcherHub {
           emit({ type: "changed", sources, at: this.now() });
         }
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const message = describeFailure(err, "the workspace");
         if (message !== w.lastError) {
           w.lastError = message;
           emit({ type: "error", message });
@@ -209,7 +210,7 @@ export class WatcherHub {
     try {
       deps = inspectContext(abs, { root }).dependencies;
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = describeFailure(err, rel);
     }
     return { deps, sig: this.sigOf(root, deps), error };
   }

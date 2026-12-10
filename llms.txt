@@ -18,7 +18,7 @@
 - `@include src/core/compiler.ts#buildContext`: 3,979 -> 506 tokens (-87.3%).
 - One-bullet edit in a 913-token block, as a unit edit: 913 -> 42 tokens (-95.4%).
 - 0 runtime npm deps in `sync-ctx/core`; 0 idle tokens and 0 MCP tool schemas added to Paseo agents.
-- 260 passing tests (191 core/CLI + 69 plugin); CI on Ubuntu and Windows, Node 24.
+- 274 passing tests (202 core/CLI + 72 plugin); CI on Ubuntu and Windows, Node 24.
 
 ## Non-goals
 - Not RAG, memory, or chat-history recovery (use Contextualise, Memorise, Context Mode; it composes with them).

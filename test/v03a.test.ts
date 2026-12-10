@@ -100,6 +100,22 @@ test('Q6: a deduplicated block keeps its heading, becomes a pointer block and wa
   assert.equal(outputs(same).a, `## H\n\n${LONG}\n\n(see identical block above)\n`);
 });
 
+test('F1: body text of a shallower section is not left under a deeper preamble heading', (t) => {
+  const src = `---\ntargets: [a]\nheader: false\n---\n# Team\n<!-- @sync: all -->\nWelcome intro.\n<!-- @end -->\n## Shared rules\n<!-- @preamble: all -->\nRule one.\n<!-- @end -->\n`;
+  const r = compileSrc(t, src);
+  // The preamble is rendered first, so "# Team" must be repeated to close "## Shared rules".
+  assert.equal(outputs(r).a, '# Team\n\n## Shared rules\n\nRule one.\n\n# Team\n\nWelcome intro.\n');
+  assert.deepEqual(r.targets[0]!.structure, ['# Team', '## Shared rules', '# Team']);
+});
+
+test('M2: a --> inside inline code does not close a multi-line comment', (t) => {
+  const src = `${fm('', '[a]')}<!-- @sync: a -->\nbefore\n<!--\nthe closer is \`-->\`\nSECRET hidden\n-->\nafter\n<!-- @end -->\n`;
+  const out = outputs(compileSrc(t, src)).a!;
+  assert.doesNotMatch(out, /SECRET/);
+  assert.equal(out, 'before\nafter\n');
+  assert.equal(compactMarkdown('x <!-- `-->` SECRET hidden --> y'), 'x  y');
+});
+
 test('Q9: budgetTargets limits which hard budgets fail', (t) => {
   const tok = (s: string): number => s.length;
   const src = `${fm('budgets:\n  a: { hard: 2 }\n  b: { hard: 2 }\n')}<!-- @sync: all -->\nhello\n<!-- @end -->\n`;
