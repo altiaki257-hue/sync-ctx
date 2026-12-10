@@ -267,7 +267,7 @@ export function diffManifest(prev: Manifest | null, next: CompileResult, tokeniz
       resend: false,
     });
   }
-  const deltaTokens = targets.reduce((s, t) => s + Math.min(t.deltaTokens, t.fullTokens), 0);
+  const deltaTokens = targets.reduce((s, t) => s + (t.resend ? t.fullTokens : t.deltaTokens), 0);
   const fullTokens = targets.reduce((s, t) => s + (t.status === 'unchanged' || t.status === 'removed' ? 0 : t.fullTokens), 0);
   return { source: next.source, targets, deltaTokens, fullTokens, savedTokens: fullTokens - deltaTokens };
 }

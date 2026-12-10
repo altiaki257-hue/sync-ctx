@@ -210,12 +210,12 @@ export function renderTarget(doc: ParsedDoc, m: Membership, includeUntagged: boo
   const structure: string[] = [];
   const headingLine = (h: HeadingNode): string => (opts.compact ? compactMarkdown(h.raw).trim() || h.raw.trim() : h.raw.trimEnd());
 
-  const render = (section: Section, carried: ReadonlySet<number>): { pieces: string[]; open: HeadingNode[] } => {
+  const render = (section: Section, carried: readonly HeadingNode[]): { pieces: string[]; open: HeadingNode[] } => {
     const pieces: string[] = [];
-    const emitted = new Set(carried);
+    // The heading chain a reader is currently under in the output; a heading closed by another must be repeated.
+    const open = carried.slice();
     const ordinals = new Map<string, number>();
     const stack: HeadingNode[] = [];
-    let open: HeadingNode[] = [];
     let next = 0;
     for (const c of doc.chunks) {
       for (; next < c.headingCount; next++) {
@@ -240,15 +240,16 @@ export function renderTarget(doc: ParsedDoc, m: Membership, includeUntagged: boo
       } else if (!first) {
         seen.set(dk, { path, section });
       }
-      for (const h of crumbs) {
-        if (emitted.has(h.id)) continue;
-        emitted.add(h.id);
+      let kept = 0;
+      while (kept < open.length && kept < crumbs.length && (open[kept] as HeadingNode).id === (crumbs[kept] as HeadingNode).id) kept++;
+      open.length = kept;
+      for (const h of crumbs.slice(kept)) {
+        open.push(h);
         const line = headingLine(h);
         pieces.push(line);
         structure.push(line);
       }
       pieces.push(text);
-      open = crumbs;
       const n = ordinals.get(path) ?? 0;
       ordinals.set(path, n + 1);
       const key = `${section === 'preamble' ? 'pre' : 'body'}:${path}#${n}`;
@@ -258,9 +259,9 @@ export function renderTarget(doc: ParsedDoc, m: Membership, includeUntagged: boo
     return { pieces, open };
   };
 
-  const pre = render('preamble', new Set());
+  const pre = render('preamble', []);
   // Headings still open at the end of the preamble are already on screen: the body must not repeat them.
-  const body = render('body', new Set(pre.open.map((h) => h.id)));
+  const body = render('body', pre.open);
   return { preamble: pre.pieces, body: body.pieces, blocks, dedupedBlocks: deduped.length, deduped, structure };
 }
 

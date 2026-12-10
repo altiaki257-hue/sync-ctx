@@ -242,6 +242,12 @@ function maskScript(src: string, jsx: boolean, ts: boolean): Masked {
     while (k >= 0 && /\s/.test(structure[k] as string)) k--;
     if (k < 0) return '';
     const ch = structure[k] as string;
+    if (ch === '+' || ch === '-') {
+      let s = k;
+      while (s > 0 && structure[s - 1] === ch) s--;
+      // An even run ends in postfix `++`/`--`, after which `/` is division; an odd one ends in an operator.
+      if ((k - s) % 2 === 1) return ch + ch;
+    }
     if (isWordChar(ch)) {
       let s = k;
       while (s > 0 && isWordChar(structure[s - 1])) s--;
@@ -420,7 +426,8 @@ function maskScript(src: string, jsx: boolean, ts: boolean): Masked {
         continue;
       }
     }
-    if (jsx && c === '<' && exprStart(prevToken()) && jsxStart(i)) {
+    // A `<` right after `<` is the second half of a shift operator.
+    if (jsx && c === '<' && src[i - 1] !== '<' && exprStart(prevToken()) && jsxStart(i)) {
       islands.push(0);
       openTag();
       continue;

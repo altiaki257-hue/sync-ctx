@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import {
   SyncCtxError,
   compactMarkdown,
   compileContext,
   createManifest,
   diffManifest,
+  findCodeSymbols,
   headerLine,
   type CompileResult,
   type Manifest,
@@ -237,4 +239,66 @@ test('Q24: check --fail-stale exits 3 when outputs are missing or stale', (t) =>
   assert.equal(run('check', 'x.ctx.md', '--fail-stale'), 0);
   ws.write('x.ctx.md', D(blk('## A', 'changed')));
   assert.equal(run('check', 'x.ctx.md', '--fail-stale'), 3);
+});
+
+test('B1: a heading closed by another is repeated when the body returns to it', (t) => {
+  const src = D(`# B\n<!-- @sync: a -->\nb-body\n<!-- @end -->\n# A\n<!-- @preamble: a -->\npre\n<!-- @end -->\n<!-- @sync: a -->\na-body\n<!-- @end -->\n`);
+  const a = compileSrc(t, src).targets[0]!;
+  assert.equal(a.content, '# A\n\npre\n\n# B\n\nb-body\n\n# A\n\na-body\n');
+  assert.deepEqual(a.structure, ['# A', '# B', '# A']);
+});
+
+test('B2: check --fail-stale compares the output files, not only the manifest', (t) => {
+  const ws = workspace(t, { 'x.ctx.md': D(blk('## A', 'a')) });
+  const run = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { cwd: ws.dir, encoding: 'utf8' }).status;
+  const check = () => run('check', 'x.ctx.md', '--fail-stale');
+  assert.equal(run('build', 'x.ctx.md'), 0);
+  assert.equal(check(), 0);
+  assert.equal(run('check', 'x.ctx.md', '--no-header', '--fail-stale'), 3);
+  ws.write('_ctx/a.md', 'hand edit\n');
+  assert.equal(check(), 3);
+  assert.equal(run('build', 'x.ctx.md'), 0);
+  rmSync(ws.path('_ctx/a.md'));
+  assert.equal(check(), 3);
+});
+
+test('N1: only directive-shaped typos are malformed; similar prose comments compile', (t) => {
+  for (const bad of ['<!-- @Sync: a -->', '<!-- @synch: a -->', '<!-- @Preamble: all -->', '<!-- @End -->']) {
+    assert.throws(() => compileSrc(t, D(`${bad}\nx\n`)), errCode('MALFORMED_DIRECTIVE'), bad);
+  }
+  const prose = '<!-- @synchronized with upstream -->\n<!-- @end-of-life: 2027 -->\nx';
+  assert.equal(outputs(compileSrc(t, D(blk('', prose)), { strict: true })).a, 'x\n');
+});
+
+test('N7: untagged HTML comments are not untagged content', (t) => {
+  const comments = '<!-- one -->\n<!--\ntwo\n--> <!-- three -->\n';
+  const r = compileSrc(t, D(`${comments}${blk('## A', 'a')}`), { strict: true });
+  assert.equal(r.stats.untaggedLines, 0);
+  // Text sharing a line with a comment, and inline code that only looks like one, still count.
+  const mixed = compileSrc(t, D(`<!--\nx\n--> tail\nhead <!--\ny\n-->\n\`<!-- code -->\`\n${blk('## A', 'a')}`));
+  assert.equal(mixed.stats.untaggedLines, 3);
+});
+
+test('N8: shifts and postfix ++/-- do not open JSX or a regex literal', () => {
+  const sources = [
+    'export const a = 1 << bits;\nexport const b = 1<<bits;',
+    // Read as a regex, `/ 2; /` would end inside the comment and leave its apostrophe as an open string.
+    'export const a = i++ / 2; // it\'s\nexport const b = i-- / 2; // it\'s',
+  ];
+  for (const ext of ['.js', '.jsx', '.tsx']) {
+    for (const src of sources) {
+      const r = findCodeSymbols(`${src}\nexport const z = 1;\n`, ext);
+      assert.equal(r.incomplete, false, `${ext} ${src}`);
+      assert.equal(r.symbols.at(-1)!.signature.startsWith('export const z'), true, `${ext} ${src}`);
+    }
+  }
+});
+
+test('N9: aggregate deltaTokens is not capped at full size when a changed target is not resent', (t) => {
+  const [r1, r2] = twoCompiles(t, D(blk('## A', 'a')), D(blk('## A', 'b')));
+  const d = diffManifest(createManifest(r1), r2, () => 1000, { historyTokens: 5000 });
+  assert.equal(d.targets[0]!.resend, false);
+  assert.ok(d.targets[0]!.deltaTokens > d.targets[0]!.fullTokens);
+  assert.equal(d.deltaTokens, d.targets[0]!.deltaTokens);
+  assert.equal(d.savedTokens, d.fullTokens - d.deltaTokens);
 });

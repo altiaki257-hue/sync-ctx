@@ -69,13 +69,14 @@ export function normalizeNewlines(text: string): string {
   return text.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
 }
 
-export const DIRECTIVE_LIKE = /<!--\s*@(?:sync|preamble|end)\b/;
+// `(?![\w-])` rather than `\b`, so prose such as `@end-of-life` is not taken for `@end`.
+export const DIRECTIVE_LIKE = /<!--\s*@(?:sync|preamble|end)(?![\w-])/;
 
 /**
- * Looser, case-insensitive shape of a directive (`@Sync`, `@synch`, `@Preambel`, `@End`). Without it a typo'd
+ * Looser, case-insensitive shape of a directive (`@Sync:`, `@synch:`, `@Preambel:`, `@End -->`). Without it a typo'd
  * directive is a plain HTML comment and its block's content is silently re-routed or dropped.
  */
-export const DIRECTIVE_TYPO = /<!--\s*@\s*(?:sync|pream|end\b)/i;
+export const DIRECTIVE_TYPO = /<!--\s*@\s*(?:(?:sync|synch|preamble|preambel)\s*:|(?:sync|synch|preamble|preambel|end)\s*-->)/i;
 
 /**
  * Tracks multi-line `<!-- ... -->` comments outside fenced code. A comment only counts as open when its `-->`

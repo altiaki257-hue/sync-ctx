@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   CACHE_MIN_TOKENS,
@@ -109,7 +110,14 @@ function freshness(c: CompileResult, outDir: string): 'fresh' | 'stale' | 'missi
   const prev = readManifest(outDir);
   if (!prev) return 'missing';
   const d = diffManifest(prev, c);
-  return d.targets.every((t) => t.status === 'unchanged') ? 'fresh' : 'stale';
+  if (!d.targets.every((t) => t.status === 'unchanged')) return 'stale';
+  // Manifest SHAs exclude the header and say nothing about the files on disk, so compare those too.
+  for (const t of c.targets) {
+    const file = path.join(outDir, t.file);
+    if (!existsSync(file)) return 'missing';
+    if (readFileSync(file, 'utf8') !== t.content) return 'stale';
+  }
+  return 'fresh';
 }
 
 function run(args: Args, out: (s: string) => void): number {

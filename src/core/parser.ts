@@ -80,6 +80,20 @@ const END = /^<!--\s*@end\s*-->$/;
 const isDirectiveLine = (line: string): boolean => OPEN.test(line.trim()) || END.test(line.trim());
 const MARKDOWN_EXT = /\.(?:md|mdx|markdown)$/i;
 
+/** `inside`: the line starts inside a comment. `stillOpen`: a comment is still open after it. */
+function hasTextOutsideComments(line: string, inside: boolean, stillOpen: boolean): boolean {
+  // Inline code is masked, not removed: it is content, and a `<!--` inside it is literal.
+  let s = line.replace(/(`+).*?\1/g, (m) => 'x'.repeat(m.length));
+  if (inside) {
+    const end = s.indexOf('-->');
+    if (end < 0) return false;
+    s = s.slice(end + 3);
+  }
+  s = s.replace(/<!--.*?-->/g, '');
+  const start = stillOpen ? s.indexOf('<!--') : -1;
+  return (start < 0 ? s : s.slice(0, start)).trim() !== '';
+}
+
 export function parseExpr(raw: string, line: number, fm: Frontmatter, file: string): Expr {
   const fail = (code: string, msg: string): never => {
     throw new SyncCtxError(code, msg, file, line);
@@ -157,7 +171,7 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
     if (comments.openAt !== null) {
       // Inside a multi-line comment: plain content, never a heading, directive or @include.
       comments.step(line, i);
-      noteUntagged(line, lineNo);
+      if (hasTextOutsideComments(line, true, comments.openAt !== null)) noteUntagged(line, lineNo);
       (cur ??= newChunk(lineNo)).lines.push(line);
       continue;
     }
@@ -230,7 +244,7 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
       cur = null;
       continue;
     }
-    noteUntagged(line, lineNo);
+    if (hasTextOutsideComments(line, false, comments.openAt !== null)) noteUntagged(line, lineNo);
     (cur ??= newChunk(lineNo)).lines.push(line);
   }
 
