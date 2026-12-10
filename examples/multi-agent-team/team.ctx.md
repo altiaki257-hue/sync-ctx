@@ -7,7 +7,8 @@ requires:
   frontend: [contract]          # frontend also receives the blocks tagged "contract"
   reviewer: [contract]
 untagged: error                 # every content line must be assigned to someone
-cache: { model: opus-5.5 }      # 512-token minimum cacheable prefix
+# basePrefixTokens: assumed (not measured) harness system prompt + tools sent ahead of each slice.
+cache: { model: opus-5.5, basePrefixTokens: 3000 }  # 512-token minimum cacheable prefix
 budgets:
   default: 2000
   planner: { soft: 800, hard: 1500 }

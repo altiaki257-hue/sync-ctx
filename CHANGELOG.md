@@ -2,6 +2,13 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+- README opens with a worked example, quickstart and supported workflows; evaluation details moved below.
+- The multi-agent example assumes a 3000-token harness prefix (`cache.basePrefixTokens`, not measured),
+  so its shared prefix counts as cache-eligible.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

@@ -5,9 +5,78 @@
 [![Node 24+](https://img.shields.io/badge/node-24%2B-brightgreen.svg)](package.json)
 [![Zero runtime deps](https://img.shields.io/badge/runtime%20deps-0-brightgreen.svg)](package.json)
 
-Compile one tagged Markdown source (`*.ctx.md`) into per-subagent context files
-(`_ctx/<target>.md`), a manifest, and block-level update deltas. Zero runtime
-dependencies; Node 24+.
+**Stop burning tokens on subagents:** compile one tagged spec into cache-aligned subagent briefs, with 63–95% fewer tokens in [our benchmarks](#agent-first-evaluation) (sliced briefs, outlines, update deltas) and zero runtime deps.
+
+You write one `team.ctx.md`:
+
+```markdown
+---
+targets: [planner, coder]
+---
+<!-- @preamble: all -->
+Answer in terse bullets. Never push or deploy. Cite `file:line`.
+<!-- @end -->
+<!-- @sync: planner -->
+## Roadmap
+Ship job priorities first, then multi-region failover.
+<!-- @end -->
+<!-- @sync: coder -->
+## Build
+Run `npm ci && npm test` before reporting.
+<!-- @end -->
+```
+
+`sync-ctx build team.ctx.md` gives each agent only its own brief, with the shared preamble first and byte-identical:
+
+<table>
+<tr><th><code>_ctx/planner.md</code></th><th><code>_ctx/coder.md</code></th></tr>
+<tr>
+<td valign="top">
+
+```markdown
+Answer in terse bullets. Never push or deploy. Cite `file:line`.
+
+<!-- sync-ctx planner b64c3a1a39b8 team.ctx.md -->
+
+## Roadmap
+
+Ship job priorities first, then multi-region failover.
+```
+
+</td>
+<td valign="top">
+
+```markdown
+Answer in terse bullets. Never push or deploy. Cite `file:line`.
+
+<!-- sync-ctx coder e423d332ab2a team.ctx.md -->
+
+## Build
+
+Run `npm ci && npm test` before reporting.
+```
+
+</td>
+</tr>
+</table>
+
+## Quickstart
+
+Needs Node 24+. Save the source above as `team.ctx.md`, then:
+
+```text
+npm install -g github:altiaki257-hue/sync-ctx
+sync-ctx build team.ctx.md
+sync-ctx stats team.ctx.md
+```
+
+npm 12+ blocks git dependencies by default (`EALLOWGIT`); add `--allow-git=all` to the install command. A plain `npx sync-ctx` is coming once the package is on npm; it does not work yet.
+
+## Works with any agent workflow
+
+- **Claude Code, Codex, Cursor, LangGraph, custom orchestrators:** run `sync-ctx build team.ctx.md` and hand each agent `_ctx/<target>.md`, or import `sync-ctx/core` from JavaScript/TypeScript and compile in memory.
+- **CI drift gate:** commit `_ctx/` and run `sync-ctx check team.ctx.md --strict --fail-stale`; exit code 3 means the outputs are missing or stale.
+- **Paseo:** pick a slice and it is added to the agent's system prompt when the agent opens; edit tags in the Context Slicer panel; push changes with a 1-tap `Send delta`. See [Paseo plugin](#paseo-plugin).
 
 ## Agent-first evaluation
 
@@ -35,12 +104,6 @@ Docs: [llms.txt](llms.txt) | [llms-full.txt](llms-full.txt) | [examples/multi-ag
 | Cache prefix sharing | Breaks when hand-written openings differ | Shared if the document comes first | Varies with the retrieved text | Byte-identical `@preamble` first |
 | Mid-flight updates | Rewrite and resend by hand | Resend the document | Picked up on a later retrieval | Changed blocks, or verified unit edits (plugin/library) |
 | Zero-loss determinism | Can drop or drift | Complete, no slicing | Selection is by relevance, so a rule can be missed | Explicit tags, byte-identical rebuilds, fenced code untouched |
-
-## Works with any agent workflow
-
-- **Paseo:** pick a slice and it is added to the agent's system prompt when the agent opens; edit tags in the Context Slicer panel; push changes with a 1-tap `Send delta`. See [Paseo plugin](#paseo-plugin).
-- **Claude Code, Codex, Cursor, custom orchestrators:** run `sync-ctx build team.ctx.md` and hand each agent `_ctx/<target>.md`, or import `sync-ctx/core` and compile in memory.
-- **CI drift gate:** commit `_ctx/` and run `sync-ctx check team.ctx.md --strict --fail-stale`; exit code 3 means the outputs are missing or stale.
 
 ## Source syntax
 
@@ -126,6 +189,18 @@ target    tok  blocks  prefix  ratio  dedup  budget
 planner   253       3      78  31%        0  s4000
 ...
 master 773 tok x4 -> 1137 tok, saved 1955 (63.2%) | cache prefix 78 tok (below 1024 min) | dedup 0 | untagged 2
+```
+
+The [multi-agent example](examples/multi-agent-team/) sets `cache: { model: opus-5.5, basePrefixTokens: 3000 }`.
+Its cache line **includes an assumed (not measured) 3000-token harness prefix**; the 83-token preamble
+alone is below the model's 512 minimum:
+
+```text
+$ sync-ctx stats examples/multi-agent-team/team.ctx.md
+target    tok  blocks  prefix  ratio  dedup  budget
+planner   225       3      83  37%        0  s800/h1500
+...
+master 820 tok x4 -> 1305 tok, saved 1975 (60.2%) | cache prefix 83 tok + base 3000 (eligible) | dedup 0 | untagged 0
 ```
 
 Exit codes: 0 ok, 1 compile/IO error (stderr `error: file:line: ...`), 2 usage, 3 stale

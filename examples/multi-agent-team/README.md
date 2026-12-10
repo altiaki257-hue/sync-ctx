@@ -18,7 +18,7 @@ node dist/cli.js build examples/multi-agent-team/team.ctx.md         # writes _c
 | `@preamble` | Team rules, byte-identical at the start of all four files |
 | `@sync` and groups | `builders` reaches backend and frontend |
 | `requires` | frontend and reviewer also receive the `contract` blocks |
-| `cache: { model: opus-5.5 }` | 512-token threshold; this short preamble is below it, and `stats --cache` says by how much |
+| `cache: { model: opus-5.5, basePrefixTokens: 3000 }` | 512-token threshold; the short preamble is eligible only because of the assumed (not measured) 3000-token harness prefix |
 | `@include ...#Heading` | Endpoints and Errors sections |
 | `@include ...:outline` | The planner sees the document's headings and line numbers, not its bodies |
 | `untagged: error` | Content that nobody receives fails the build |
