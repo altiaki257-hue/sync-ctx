@@ -62,6 +62,8 @@ Run `npm ci && npm test` before reporting.
 
 ## Quickstart
 
+![Terminal demo on the multi-agent example: stats, build, a one-line edit, then a diff showing only the backend slice changed](docs/demo.gif)
+
 Needs Node 24+. Save the source above as `team.ctx.md`, then:
 
 ```text
