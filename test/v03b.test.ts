@@ -243,6 +243,22 @@ test('O4: #symbol keeps every confinement check (secret, ADS, escape) before rea
   assert.throws(() => symbolCompile(t, '../outside.ts#foo', {}), errCode('INCLUDE_ESCAPE'));
 });
 
+test('O4 B1: @include text inside a Python docstring is program text, never expanded', (t) => {
+  const code = 'def f():\n    """Usage:\n@include secret.txt\n    """\n    return 1\n';
+  const r = symbolCompile(t, 'm.py#f', { 'm.py': code, 'secret.txt': 'TOPSECRET\n' });
+  assert.equal(outputs(r).a, `\`\`\`py\n# m.py L1-5\n${code}\`\`\`\n`);
+  assert.deepEqual(r.dependencies, ['m.py', 'x.ctx.md']);
+});
+
+test('O4 N1: a lone ``` line and a directive-shaped string in TS stay verbatim in a longer fence', (t) => {
+  // Six backticks in total, so the TS tokenizes as balanced while line 4 alone would open a Markdown fence.
+  const code = "export function f() {\n  const s = '<!-- @sync: b -->';\n  const t = `\n```\n``;\n  return s + t;\n}\n";
+  const sym = outputs(symbolCompile(t, 'lib.ts#f', { 'lib.ts': code })).a;
+  assert.equal(sym, `\`\`\`\`ts\n// lib.ts L1-7\n${code}\`\`\`\`\n`);
+  const whole = outputs(symbolCompile(t, 'lib.ts', { 'lib.ts': code })).a;
+  assert.equal(whole, `\`\`\`\`ts\n${code}\`\`\`\`\n`);
+});
+
 const PADDED = [
   '| Name                 | Type        |    Default |  Notes                          |',
   '|:---------------------|:-----------:|-----------:|---------------------------------|',

@@ -242,13 +242,13 @@ export function resolveInclude(arg: string, fromDir: string, ctx: IncludeContext
     ctx.usedBytes = (ctx.usedBytes ?? 0) + Buffer.byteLength(lines.join('\n'), 'utf8');
     if (ctx.usedBytes > ctx.maxTotalBytes) fail(site, 'INCLUDE_LIMIT', `total expanded include size exceeds ${ctx.maxTotalBytes} bytes`);
   }
-  const expanded = expandIncludes(lines, path.dirname(real), ctx, rel, offset, [...stack, key]);
   const span: IncludeSpan = { rel, startLine: offset + 1, endLine: end };
-  if (symbolMode) {
-    const mark = /\.py$/i.test(rel) ? '#' : '//';
-    return { key, rel, lines: fenceCode(rel, [`${mark} ${rel} L${offset + 1}-${end}`, ...expanded]), span };
-  }
-  return { key, rel, lines: spec.heading || PLAIN_TEXT_EXT.test(rel) ? expanded : fenceCode(rel, expanded), span };
+  // Fenced code is a verbatim leaf: `@include`, sync directives and ``` inside its strings or docstrings are program text.
+  const isCode = symbolMode || (!spec.heading && !PLAIN_TEXT_EXT.test(rel));
+  if (!isCode) return { key, rel, lines: expandIncludes(lines, path.dirname(real), ctx, rel, offset, [...stack, key]), span };
+  const mark = /\.py$/i.test(rel) ? '#' : '//';
+  const body = symbolMode ? [`${mark} ${rel} L${offset + 1}-${end}`, ...lines] : lines;
+  return { key, rel, lines: fenceCode(rel, body), span };
 }
 
 /** Extensions whose `#name` selector names a code symbol (via `findCodeSymbols`), not a heading. */
