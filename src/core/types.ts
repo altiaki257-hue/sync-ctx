@@ -31,6 +31,8 @@ export interface CompileOptions {
   strict?: boolean;
   /** Downgrade hard-budget overruns to warnings. */
   relaxBudgets?: boolean;
+  /** When set, only these targets fail on a hard-budget overrun; the rest only warn (unless `strict`). */
+  budgetTargets?: string[];
   tokenizer?: Tokenizer;
   /** Minimum shared prefix for `cacheEligible`. Default 1024 (smallest Anthropic prompt-cache prefix). */
   cacheMinTokens?: number;
@@ -80,6 +82,10 @@ export interface TargetOutput {
   cacheEligible: boolean;
   dedupedBlocks: number;
   budget?: Budget;
+  /** Rendered heading lines in output order (the target's heading skeleton). */
+  structure: string[];
+  /** sha256 of `structure.join('\n')`. */
+  structureSha: string;
 }
 
 export interface CompileStats {
@@ -146,6 +152,8 @@ export interface ManifestBlock {
   key: string;
   hash: string;
   tokens: number;
+  /** Block text; never written to disk, only attached to in-memory baselines so deltas can carry `previousText`. */
+  text?: string;
 }
 
 export interface ManifestTarget {
@@ -153,6 +161,23 @@ export interface ManifestTarget {
   sha: string;
   tokens: number;
   blocks: ManifestBlock[];
+  /** Absent in manifests written before v0.3. */
+  structure?: string[];
+  structureSha?: string;
+}
+
+/** A block whose exact content reappears under a different heading path. */
+export interface MovedBlock {
+  fromKey: string;
+  toKey: string;
+  hash: string;
+  tokens: number;
+}
+
+export interface HeadingChange {
+  kind: 'level' | 'renamed' | 'added' | 'removed' | 'reordered';
+  before?: string;
+  after?: string;
 }
 
 export interface Manifest {

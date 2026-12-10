@@ -9,8 +9,8 @@ const SRC = `${fm('budgets:\n  default: 1000\n')}<!-- @sync: a -->\nalpha\n<!-- 
 test('generated header is one line with target, sha12 and source', (t) => {
   const r = compileSrc(t, SRC, { header: true });
   const a = r.targets[0]!;
-  assert.match(a.content, /^<!-- sync-ctx: target=a sha=[0-9a-f]{12} src=x\.ctx\.md -->\n\nalpha\n$/);
-  assert.ok(a.content.includes(`sha=${a.sha.slice(0, 12)}`));
+  assert.match(a.content, /^<!-- sync-ctx a [0-9a-f]{12} x\.ctx\.md -->\n\nalpha\n$/);
+  assert.ok(a.content.includes(` ${a.sha.slice(0, 12)} `));
   assert.equal(compileSrc(t, `${fm('header: false\n')}<!-- @sync: a -->\nx\n<!-- @end -->\n`, { header: undefined }).targets[0]!.content, 'x\n');
 });
 

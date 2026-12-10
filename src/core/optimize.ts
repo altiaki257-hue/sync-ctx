@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { BlockRecord, Section, Tokenizer } from './types.js';
-import { FenceTracker, isTableLine } from './markdown.js';
-import { levelsMatch, type Membership, type ParsedDoc } from './parser.js';
+import { CommentTracker, FenceTracker, isTableLine } from './markdown.js';
+import { levelsMatch, type HeadingNode, type Membership, type ParsedDoc } from './parser.js';
 
 /**
  * Short repeated chunks ("Yes.", "---") often carry meaning at each position, so only
@@ -89,38 +89,75 @@ function stripComments(line: string, inComment: boolean, closesLater: () => bool
   return { text: out, open: false, removed };
 }
 
+const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+const INDENTED = /^(?: {4}|\t)/;
+const PRE_OPEN = /^ {0,3}<pre(?:[\s>]|$)/i;
+const PRE_CLOSE = /<\/pre>/i;
+
 /**
- * Lossless Markdown compaction. Outside fenced code and table rows: strips HTML comments,
- * trims trailing whitespace (keeping two-space hard breaks), collapses blank-line runs.
- * Fenced code and any line containing `|` are passed through byte-for-byte.
+ * Lossless Markdown compaction. Outside fenced code, indented code blocks and `<pre>` blocks: strips HTML
+ * comments (a multi-line one only when its `-->` arrives before the next fence), trims trailing whitespace
+ * (keeping two-space hard breaks) and collapses blank-line runs. Code and `<pre>` blocks pass through
+ * byte-for-byte; lines containing `|` (possible table rows) only lose comments, never spacing.
  */
 export function compactMarkdown(text: string): string {
   const src = text.replace(/\r\n?/g, '\n').split('\n');
   const kept: { s: string; verbatim: boolean }[] = [];
   const fence = new FenceTracker();
+  const comments = new CommentTracker(src);
   let inComment = false;
+  let inPre = false;
+  let inIndented = false;
+  let inList = false;
+  let prevBlank = true;
+  const nextNonBlankIndented = (i: number): boolean => {
+    for (let j = i + 1; j < src.length; j++) {
+      const l = src[j] as string;
+      if (l.trim() !== '') return INDENTED.test(l);
+    }
+    return false;
+  };
   for (let i = 0; i < src.length; i++) {
     const line = src[i] as string;
-    if (!inComment && (fence.step(line) || isTableLine(line))) {
-      kept.push({ s: line, verbatim: true });
+    const blank = line.trim() === '';
+    if (!inComment) {
+      let verbatim = true;
+      if (inPre) inPre = !PRE_CLOSE.test(line);
+      else if (fence.step(line)) inIndented = false;
+      else if (PRE_OPEN.test(line)) inPre = !PRE_CLOSE.test(line);
+      // CommonMark: indented code cannot interrupt a paragraph, and indented lines inside a list continue the item.
+      else if (!blank && INDENTED.test(line) && (inIndented || (prevBlank && !inList))) inIndented = true;
+      else if (blank && inIndented && nextNonBlankIndented(i)) verbatim = true;
+      else verbatim = false;
+      if (verbatim) {
+        kept.push({ s: line, verbatim: true });
+        prevBlank = blank;
+        continue;
+      }
+      if (!blank) inList = LIST_ITEM.test(line) || (inList && (!prevBlank || /^\s/.test(line)));
+      inIndented = false;
+    }
+    const r = stripComments(line, inComment, () => comments.closesAfter(i));
+    inComment = r.open;
+    prevBlank = blank;
+    if (r.removed && r.text.trim() === '') continue;
+    if (isTableLine(r.text)) {
+      kept.push({ s: r.text, verbatim: true });
       continue;
     }
-    const r = stripComments(line, inComment, () => src.slice(i + 1).some((l) => l.includes('-->')));
-    inComment = r.open;
-    if (r.removed && r.text.trim() === '') continue;
     const next = src[i + 1];
     const hardBreak = / {2,}$/.test(r.text) && r.text.trim() !== '' && next !== undefined && next.trim() !== '';
     kept.push({ s: hardBreak ? `${r.text.trimEnd()}  ` : r.text.trimEnd(), verbatim: false });
   }
   const out: string[] = [];
-  let prevBlank = true;
+  let lastBlank = true;
   for (const { s, verbatim } of kept) {
     const blank = !verbatim && s === '';
-    if (blank && prevBlank) continue;
+    if (blank && lastBlank) continue;
     out.push(s);
-    prevBlank = blank;
+    lastBlank = blank;
   }
-  // Verbatim blank lines live inside fences, which always end with a delimiter line, so a trailing '' is prose.
+  // Verbatim blank lines live inside fences or indented code and are always followed by a code line, so a trailing '' is prose.
   while (out.length && out[out.length - 1] === '') out.pop();
   return out.join('\n');
 }
@@ -147,58 +184,76 @@ export interface RenderedTarget {
   body: string[];
   blocks: BlockRecord[];
   dedupedBlocks: number;
+  /** One entry per deduplicated block (rendered as a pointer line). */
+  deduped: { key: string; line: number }[];
+  /** Rendered heading lines, in output order. */
+  structure: string[];
 }
 
 /**
- * Renders one target as Markdown pieces (headings and content chunks), preamble section
- * first. Ancestor headings are emitted lazily, so headings with no included content vanish.
+ * Renders one target as Markdown pieces (headings and content chunks), preamble section first. Ancestor
+ * headings are emitted lazily, so headings with no included content vanish. The heading stack is rebuilt per
+ * target from the headings that target can see, so another target's heading never closes this one's section.
  */
 export function renderTarget(doc: ParsedDoc, m: Membership, includeUntagged: boolean, opts: RenderOptions): RenderedTarget {
-  const seen = new Set<string>();
+  const seen = new Map<string, { path: string; section: Section }>();
   const blocks: BlockRecord[] = [];
-  let dedupedBlocks = 0;
+  const deduped: RenderedTarget['deduped'] = [];
+  const structure: string[] = [];
+  const headingLine = (h: HeadingNode): string => (opts.compact ? compactMarkdown(h.raw).trim() || h.raw.trim() : h.raw.trimEnd());
 
-  const render = (section: Section): string[] => {
+  const render = (section: Section, carried: ReadonlySet<number>): { pieces: string[]; open: HeadingNode[] } => {
     const pieces: string[] = [];
-    const emitted = new Set<number>();
+    const emitted = new Set(carried);
     const ordinals = new Map<string, number>();
+    const stack: HeadingNode[] = [];
+    let open: HeadingNode[] = [];
+    let next = 0;
     for (const c of doc.chunks) {
+      for (; next < c.headingCount; next++) {
+        const h = doc.headings[next] as HeadingNode;
+        if (!((h.section === 'structural' || h.section === section) && levelsMatch(h.levels, m))) continue;
+        while (stack.length && (stack[stack.length - 1] as HeadingNode).level >= h.level) stack.pop();
+        stack.push(h);
+      }
       if (c.section !== section) continue;
       if (c.untagged ? !includeUntagged : !levelsMatch(c.levels, m)) continue;
       const raw = c.lines.join('\n');
-      const text = opts.compact ? compactMarkdown(raw) : trimBlankEdges(raw);
+      let text = opts.compact ? compactMarkdown(raw) : trimBlankEdges(raw);
       if (text.trim() === '') continue;
-      const key = dedupKey(text);
-      if (seen.has(key) && (c.include !== undefined || key.length >= DEDUP_MIN_CHARS)) {
-        dedupedBlocks++;
-        continue;
+      const crumbs = stack.slice();
+      const path = crumbs.map((h) => h.text).join(' > ');
+      const dk = dedupKey(text);
+      const first = seen.get(dk);
+      const dup = first !== undefined && (c.include !== undefined || dk.length >= DEDUP_MIN_CHARS);
+      if (dup) {
+        const where = first.section === 'preamble' && section !== 'preamble' ? 'preamble' : first.path;
+        text = where && (where !== path || first.section !== section) ? `(see identical block under "${where}" above)` : '(see identical block above)';
+      } else if (!first) {
+        seen.set(dk, { path, section });
       }
-      seen.add(key);
-      const crumbs = c.headings.filter((h) => (h.section === 'structural' || h.section === section) && levelsMatch(h.levels, m));
       for (const h of crumbs) {
         if (emitted.has(h.id)) continue;
         emitted.add(h.id);
-        pieces.push(opts.compact ? compactMarkdown(h.raw).trim() || h.raw.trim() : h.raw.trimEnd());
+        const line = headingLine(h);
+        pieces.push(line);
+        structure.push(line);
       }
       pieces.push(text);
-      const path = crumbs.map((h) => h.text).join(' > ');
+      open = crumbs;
       const n = ordinals.get(path) ?? 0;
       ordinals.set(path, n + 1);
-      blocks.push({
-        key: `${section === 'preamble' ? 'pre' : 'body'}:${path}#${n}`,
-        hash: sha256(text).slice(0, 16),
-        tokens: opts.tokenizer(text),
-        text,
-        section,
-        line: c.line,
-      });
+      const key = `${section === 'preamble' ? 'pre' : 'body'}:${path}#${n}`;
+      if (dup) deduped.push({ key, line: c.line });
+      blocks.push({ key, hash: sha256(text).slice(0, 16), tokens: opts.tokenizer(text), text, section, line: c.line });
     }
-    return pieces;
+    return { pieces, open };
   };
 
-  const preamble = render('preamble');
-  const body = render('body');
-  return { preamble, body, blocks, dedupedBlocks };
+  const pre = render('preamble', new Set());
+  // Headings still open at the end of the preamble are already on screen: the body must not repeat them.
+  const body = render('body', new Set(pre.open.map((h) => h.id)));
+  return { preamble: pre.pieces, body: body.pieces, blocks, dedupedBlocks: deduped.length, deduped, structure };
 }
 
 export function commonLeadingPieces(a: string[], b: string[]): number {

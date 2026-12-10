@@ -51,7 +51,9 @@ test('compaction strips HTML comments outside code, keeps inline code and fences
 
 test('compaction never touches table rows', () => {
   const table = '| a  |  b <!-- c --> |   \n|----|------|\n|  1 |  2   |  ';
-  assert.equal(compactMarkdown(`before\n\n\n\n${table}\n\n\n\nafter`), `before\n\n${table}\n\nafter`);
+  // Q4: comments go even on `|` lines; every other byte of the row (spacing, trailing blanks) stays.
+  const stripped = '| a  |  b  |   \n|----|------|\n|  1 |  2   |  ';
+  assert.equal(compactMarkdown(`before\n\n\n\n${table}\n\n\n\nafter`), `before\n\n${stripped}\n\nafter`);
 });
 
 test('compaction collapses blank runs, trims trailing space, keeps indentation and hard breaks', () => {
@@ -94,7 +96,7 @@ Yes.
 `;
   const r = compileSrc(t, src);
   const out = outputs(r);
-  assert.equal(out.a, `## One\n\n${para}\n\nYes.\n\n## Two\n\n${para}\n\nYes.\n\n## Three\n\nYes.\n`);
+  assert.equal(out.a, `## One\n\n${para}\n\nYes.\n\n## Two\n\n${para}\n\nYes.\n\n## Three\n\n(see identical block under "One" above)\n\nYes.\n`);
   assert.equal(r.targets[0]!.dedupedBlocks, 1);
   assert.equal(r.targets[1]!.dedupedBlocks, 0);
   assert.equal(r.stats.dedupedBlocks, 1);
@@ -103,7 +105,7 @@ Yes.
 test('identical @include slices are deduplicated regardless of size', (t) => {
   const src = `${fm('', '[a]')}## One\n<!-- @sync: a -->\n@include s.md\n<!-- @end -->\n## Two\n<!-- @sync: a -->\n@include s.md\n<!-- @end -->\n`;
   const r = compileSrc(t, src, {}, { 's.md': 'short\n' });
-  assert.equal(outputs(r).a, '## One\n\nshort\n');
+  assert.equal(outputs(r).a, '## One\n\nshort\n\n## Two\n\n(see identical block under "One" above)\n');
   assert.equal(r.targets[0]!.dedupedBlocks, 1);
 });
 

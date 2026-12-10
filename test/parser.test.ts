@@ -78,8 +78,8 @@ body-b
     { header: true },
   );
   const out = outputs(r);
-  assert.ok(out.a!.startsWith('shared rules\n\n<!-- sync-ctx: target=a '), out.a);
-  assert.ok(out.b!.startsWith('shared rules\n\n<!-- sync-ctx: target=b '), out.b);
+  assert.ok(out.a!.startsWith('shared rules\n\n<!-- sync-ctx a '), out.a);
+  assert.ok(out.b!.startsWith('shared rules\n\n<!-- sync-ctx b '), out.b);
   assert.ok(out.a!.endsWith('-->\n\nbody-a\n'));
   const [a, b, c] = r.targets;
   assert.ok(a!.sharedPrefixTokens > 0);

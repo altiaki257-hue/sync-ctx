@@ -10,7 +10,7 @@ import {
   type Manifest,
   type TargetOutput,
 } from './types.js';
-import { resolveMembership } from './parser.js';
+import { levelsMatch, resolveMembership } from './parser.js';
 import { parseSource } from './source.js';
 import { commonLeadingPieces, estimateTokens, renderTarget, sha256 } from './optimize.js';
 import { diffManifest, type DiffResult } from './diff.js';
@@ -21,7 +21,7 @@ export const MANIFEST_FILE = 'manifest.json';
 const round = (n: number, digits: number): number => Math.round(n * 10 ** digits) / 10 ** digits;
 
 export function headerLine(target: string, sha: string, source: string): string {
-  return `<!-- sync-ctx: target=${target} sha=${sha.slice(0, 12)} src=${source} -->`;
+  return `<!-- sync-ctx ${target} ${sha.slice(0, 12)} ${source} -->`;
 }
 
 /** Pure in-memory compile; throws SyncCtxError (with file:line) on any validation failure. */
@@ -59,6 +59,8 @@ export function compileContext(sourcePath: string, options: CompileOptions = {})
       cachePrefixRatio: tokens ? round(sharedPrefixTokens / tokens, 3) : 0,
       cacheEligible: sharedPrefixTokens >= cacheMin,
       dedupedBlocks: r.dedupedBlocks,
+      structure: r.structure,
+      structureSha: sha256(r.structure.join('\n')),
     };
     const budget = (Object.hasOwn(fm.budgets.targets, target) ? fm.budgets.targets[target] : undefined) ?? fm.budgets.default;
     if (budget) out.budget = budget;
@@ -71,11 +73,37 @@ export function compileContext(sourcePath: string, options: CompileOptions = {})
     const b = o.budget;
     if (b?.hard !== undefined && o.tokens > b.hard) {
       const d = { code: 'BUDGET_HARD', target: o.target, line: b.line, message: `${o.target}: ${o.tokens} tokens exceeds hard budget ${b.hard}` } as Diagnostic;
-      (options.relaxBudgets ? warnings : errors).push(d);
+      const enforced = !options.relaxBudgets && (options.budgetTargets === undefined || options.budgetTargets.includes(o.target));
+      (enforced ? errors : warnings).push(d);
     } else if (b?.soft !== undefined && o.tokens > b.soft) {
       warnings.push({ code: 'BUDGET_SOFT', target: o.target, line: b.line, message: `${o.target}: ${o.tokens} tokens exceeds soft budget ${b.soft}` } as Diagnostic);
     }
     if (o.blocks.length === 0) warnings.push({ code: 'EMPTY_TARGET', target: o.target, message: `${o.target}: receives no content` });
+  }
+  fm.targets.forEach((target, i) => {
+    for (const d of rendered[i]!.deduped) {
+      warnings.push({ code: 'DEDUPED', target, line: d.line, message: `${target}: block ${d.key} duplicates an earlier block; replaced by a pointer` });
+    }
+    const req = Object.hasOwn(fm.requires, target) ? fm.requires[target]! : [];
+    if (req.length && !members.get(target)!.requiresFired && targets[i]!.blocks.length > 0) {
+      warnings.push({
+        code: 'REQUIRES_INACTIVE',
+        target,
+        message: `${target}: requires.${target} (${req.join(', ')}) never applied; ${target} only receives content via "all" or negation`,
+      });
+    }
+  });
+  for (const d of doc.directives) {
+    if (!fm.targets.some((t) => levelsMatch(d.levels, members.get(t)!))) {
+      warnings.push({ code: 'DEAD_BLOCK', line: d.openLine, message: `line ${d.openLine}: @${d.kind}: ${d.expr.raw} reaches no target` });
+    }
+  }
+  if (fm.untagged === 'omit' && doc.firstUntaggedLine !== undefined) {
+    warnings.push({
+      code: 'UNTAGGED_OMITTED',
+      line: doc.firstUntaggedLine,
+      message: `${doc.untaggedLines} untagged line(s) omitted (untagged: omit), first at line ${doc.firstUntaggedLine}`,
+    });
   }
   if (options.strict) errors.push(...warnings.splice(0));
   if (errors.length) {
@@ -121,6 +149,8 @@ export function createManifest(result: CompileResult): Manifest {
       sha: t.sha,
       tokens: t.tokens,
       blocks: t.blocks.map(({ key, hash, tokens }) => ({ key, hash, tokens })),
+      structure: t.structure,
+      structureSha: t.structureSha,
     };
   }
   return { version: 1, source: result.source, sourceSha: result.sourceSha, targets, stats: result.stats };

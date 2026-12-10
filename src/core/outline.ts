@@ -1,5 +1,5 @@
 import { SyncCtxError } from './types.js';
-import { DIRECTIVE_LIKE, FenceTracker, parseHeading, stripInlineCode } from './markdown.js';
+import { CommentTracker, DIRECTIVE_LIKE, FenceTracker, parseHeading, stripInlineCode } from './markdown.js';
 
 export const OUTLINE_EXTENSIONS = ['.md', '.mdx', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.py'];
 const MAX_SIGNATURE_CHARS = 240;
@@ -70,10 +70,12 @@ function tidy(sig: string): string {
 
 function markdownOutline(rel: string, lines: string[], site: OutlineSite): string[] {
   const fence = new FenceTracker();
+  const comments = new CommentTracker(lines);
   const heads: { level: number; text: string; start: number; end: number }[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string;
     if (fence.step(line)) continue;
+    if (comments.step(line, i)) continue;
     const h = parseHeading(line);
     if (!h) continue;
     if (DIRECTIVE_LIKE.test(stripInlineCode(line))) {

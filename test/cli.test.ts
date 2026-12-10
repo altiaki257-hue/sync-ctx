@@ -19,7 +19,7 @@ test('build writes outputs and prints a compact table', (t) => {
   assert.match(r.out, /\na +\d+ +\d+% +written\n/);
   assert.match(r.out, /saved \d+ \(\d+(\.\d)?%\)/);
   assert.ok(r.out.split('\n').length <= 8, 'stdout stays short');
-  assert.match(readFileSync(ws.path('_ctx/a.md'), 'utf8'), /^rules\n\n<!-- sync-ctx: target=a sha=[0-9a-f]{12} src=x\.ctx\.md -->\n\nalpha\n$/);
+  assert.match(readFileSync(ws.path('_ctx/a.md'), 'utf8'), /^rules\n\n<!-- sync-ctx a [0-9a-f]{12} x\.ctx\.md -->\n\nalpha\n$/);
 });
 
 test('check reports freshness; diff reports block deltas as JSON', (t) => {

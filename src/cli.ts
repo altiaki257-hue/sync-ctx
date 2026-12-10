@@ -20,13 +20,16 @@ const USAGE = `usage: sync-ctx <build|check|diff|stats> <file.ctx.md> [options]
   --no-compact      keep comments/whitespace
   --no-header       omit the generated header line
   --strict          warnings fail
-  --relax-budgets   hard budget overruns only warn`;
+  --relax-budgets   hard budget overruns only warn
+  --fail-stale      check: exit 3 when outputs are missing or stale
+exit codes: 0 ok, 1 error, 2 usage, 3 stale outputs (check --fail-stale)`;
 
 interface Args {
   cmd: string;
   file: string;
   opts: BuildOptions;
   json: boolean;
+  failStale: boolean;
 }
 
 class UsageError extends Error {}
@@ -35,6 +38,7 @@ function parseArgs(argv: string[]): Args | 'help' {
   const pos: string[] = [];
   const opts: BuildOptions = {};
   let json = false;
+  let failStale = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string;
     const value = (): string => {
@@ -67,6 +71,9 @@ function parseArgs(argv: string[]): Args | 'help' {
       case '--relax-budgets':
         opts.relaxBudgets = true;
         break;
+      case '--fail-stale':
+        failStale = true;
+        break;
       default:
         if (a.startsWith('-')) throw new UsageError(`unknown option ${a}`);
         pos.push(a);
@@ -75,7 +82,7 @@ function parseArgs(argv: string[]): Args | 'help' {
   const [cmd, file, extra] = pos;
   if (!cmd || !file || extra !== undefined) throw new UsageError('expected <command> <file>');
   if (!['build', 'check', 'diff', 'stats'].includes(cmd)) throw new UsageError(`unknown command ${cmd}`);
-  return { cmd, file, opts, json };
+  return { cmd, file, opts, json, failStale };
 }
 
 const pct = (r: number): string => `${Math.round(r * 100)}%`;
@@ -133,7 +140,7 @@ function run(args: Args, out: (s: string) => void): number {
       out(`ok ${c.targets.length} targets, ${c.stats.totalTokens} tok, saved ${c.stats.savingsPct}%; outputs ${fresh}`);
       for (const l of warnLines(c.warnings)) out(l);
     }
-    return 0;
+    return args.failStale && fresh !== 'fresh' ? 3 : 0;
   }
   if (cmd === 'diff') {
     const d = diffManifest(readManifest(outDir), c, opts.tokenizer);

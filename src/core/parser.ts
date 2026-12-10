@@ -1,5 +1,5 @@
 import { SyncCtxError, type Frontmatter, type Section } from './types.js';
-import { DIRECTIVE_LIKE, FenceTracker, parseHeading, stripInlineCode } from './markdown.js';
+import { CommentTracker, DIRECTIVE_LIKE, DIRECTIVE_TYPO, FenceTracker, parseHeading, shiftHeadings, stripInlineCode } from './markdown.js';
 import { matchInclude, resolveInclude, type IncludeContext } from './includes.js';
 
 export interface Expr {
@@ -28,6 +28,8 @@ export interface Chunk {
   lines: string[];
   /** Heading stack (ancestors) at the chunk's position. */
   headings: HeadingNode[];
+  /** Number of headings parsed before this chunk; position of the chunk in `ParsedDoc.headings` order. */
+  headingCount: number;
   line: number;
   /** Include key when the chunk is one expanded `@include`. */
   include?: string;
@@ -54,7 +56,11 @@ export interface DirectiveNode {
 
 export interface ParsedDoc {
   chunks: Chunk[];
+  /** Every heading outside fences and comments, in source order (`id` = index). */
+  headings: HeadingNode[];
   untaggedLines: number;
+  /** 1-based line of the first untagged non-blank content line. */
+  firstUntaggedLine?: number;
   includes: IncludeUse[];
   directives: DirectiveNode[];
 }
@@ -71,6 +77,8 @@ export interface ParseContext {
 /** Groups: 1 = everything before the expression, 2 = kind, 3 = expression, 4 = closing. `rewriteDirective` reuses the split. */
 export const OPEN = /^(<!--\s*@(sync|preamble)\s*:\s*)(.*?)(\s*-->)$/;
 const END = /^<!--\s*@end\s*-->$/;
+const isDirectiveLine = (line: string): boolean => OPEN.test(line.trim()) || END.test(line.trim());
+const MARKDOWN_EXT = /\.(?:md|mdx|markdown)$/i;
 
 export function parseExpr(raw: string, line: number, fm: Frontmatter, file: string): Expr {
   const fail = (code: string, msg: string): never => {
@@ -104,12 +112,15 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
   const scopes: { kind: 'sync' | 'preamble'; expr: Expr; node: DirectiveNode }[] = [];
   const directives: DirectiveNode[] = [];
   const fence = new FenceTracker();
+  // Directive lines are walls: a stray `<!--` never swallows a directive (compaction runs per chunk, so it agrees).
+  const comments = new CommentTracker(body, isDirectiveLine);
   const stack: HeadingNode[] = [];
+  const headings: HeadingNode[] = [];
   const chunks: Chunk[] = [];
   const includes: IncludeUse[] = [];
   let cur: Chunk | null = null;
   let untaggedLines = 0;
-  let headingId = 0;
+  let firstUntaggedLine: number | undefined;
 
   const section = (): Section => (scopes[0]?.kind === 'preamble' ? 'preamble' : 'body');
   const newChunk = (line: number): Chunk => {
@@ -120,6 +131,7 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
       levels: scopes.map((s) => s.expr),
       lines: [],
       headings: stack.slice(),
+      headingCount: headings.length,
       line,
     };
     chunks.push(c);
@@ -128,6 +140,7 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
   const noteUntagged = (line: string, lineNo: number): void => {
     if (scopes.length > 0 || line.trim() === '') return;
     untaggedLines++;
+    firstUntaggedLine ??= lineNo;
     if (fm.untagged === 'error') {
       fail(lineNo, 'UNTAGGED', 'untagged content (frontmatter "untagged: error"); wrap it in <!-- @sync: ... --> ... <!-- @end -->');
     }
@@ -137,6 +150,13 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
     const line = body[i] as string;
     const lineNo = startLine + i;
     if (fence.step(line, lineNo)) {
+      noteUntagged(line, lineNo);
+      (cur ??= newChunk(lineNo)).lines.push(line);
+      continue;
+    }
+    if (comments.openAt !== null) {
+      // Inside a multi-line comment: plain content, never a heading, directive or @include.
+      comments.step(line, i);
       noteUntagged(line, lineNo);
       (cur ??= newChunk(lineNo)).lines.push(line);
       continue;
@@ -175,32 +195,38 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
       cur = null;
       continue;
     }
-    if (DIRECTIVE_LIKE.test(stripInlineCode(line))) {
+    const bare = stripInlineCode(line);
+    if (DIRECTIVE_LIKE.test(bare) || DIRECTIVE_TYPO.test(bare)) {
       fail(lineNo, 'MALFORMED_DIRECTIVE', 'malformed directive; use "<!-- @sync: a, !b -->", "<!-- @preamble: a -->" or "<!-- @end -->" alone on a line');
     }
+    comments.step(line, i);
     const h = parseHeading(line);
     if (h) {
       cur = null;
       while (stack.length && (stack[stack.length - 1] as HeadingNode).level >= h.level) stack.pop();
-      stack.push({
-        id: headingId++,
+      const node: HeadingNode = {
+        id: headings.length,
         level: h.level,
         text: h.text,
         raw: line,
         line: lineNo,
         levels: scopes.map((s) => s.expr),
         section: scopes.length ? section() : 'structural',
-      });
+      };
+      headings.push(node);
+      stack.push(node);
       continue;
     }
     const inc = matchInclude(line);
     if (inc !== null) {
       noteUntagged(line, lineNo);
       const r = resolveInclude(inc, ctx.dir, ctx.include, { file: ctx.file, line: lineNo }, [ctx.sourceKey]);
+      const parent = stack[stack.length - 1];
+      const lines = parent && MARKDOWN_EXT.test(r.rel) && !r.key.startsWith('outline:') ? shiftHeadings(r.lines, Math.min(6, parent.level + 1)) : r.lines;
       const c = newChunk(lineNo);
       c.include = r.key;
-      c.lines.push(...r.lines);
-      includes.push({ directive: line, lines: r.lines });
+      c.lines.push(...lines);
+      includes.push({ directive: line, lines });
       cur = null;
       continue;
     }
@@ -213,7 +239,9 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
   }
   const open = scopes[scopes.length - 1];
   if (open) fail(open.expr.line, 'UNCLOSED_BLOCK', `unclosed @${open.kind} block; add <!-- @end -->`);
-  return { chunks, untaggedLines, includes, directives };
+  const doc: ParsedDoc = { chunks, headings, untaggedLines, includes, directives };
+  if (firstUntaggedLine !== undefined) doc.firstUntaggedLine = firstUntaggedLine;
+  return doc;
 }
 
 export interface Membership {
@@ -222,6 +250,8 @@ export interface Membership {
   real: Set<string>;
   /** `real` plus tags pulled in through `requires`. */
   tags: Set<string>;
+  /** True once `requires[target]` was pulled in (the target matched a block through itself or one of its groups). */
+  requiresFired: boolean;
 }
 
 export function levelsMatch(levels: Expr[], m: Membership): boolean {
@@ -238,7 +268,7 @@ export function resolveMembership(doc: ParsedDoc, fm: Frontmatter): Map<string, 
   const out = new Map<string, Membership>();
   for (const target of fm.targets) {
     const real = new Set([target, ...Object.keys(fm.groups).filter((g) => (fm.groups[g] as string[]).includes(target))]);
-    const m: Membership = { target, real, tags: new Set(real) };
+    const m: Membership = { target, real, tags: new Set(real), requiresFired: false };
     out.set(target, m);
     if (Object.keys(fm.requires).length === 0) continue;
     const expanded = new Set<string>();
@@ -270,6 +300,7 @@ export function resolveMembership(doc: ParsedDoc, fm: Frontmatter): Map<string, 
       }
       if (!grew) break;
     }
+    m.requiresFired = expanded.has(target);
   }
   return out;
 }

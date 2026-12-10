@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { SyncCtxError } from './types.js';
 import { outlineSource } from './outline.js';
-import { DIRECTIVE_LIKE, FenceTracker, normalizeNewlines, parseHeading, slugify, stripInlineCode } from './markdown.js';
+import { CommentTracker, DIRECTIVE_LIKE, FenceTracker, normalizeNewlines, parseHeading, slugify, stripInlineCode } from './markdown.js';
 
 export const MAX_INCLUDE_BYTES = 512 * 1024;
 export const MAX_INCLUDE_DEPTH = 8;
@@ -132,25 +132,46 @@ function headingMatches(text: string, wanted: string): boolean {
   return text.toLowerCase() === wanted.toLowerCase() || slugify(text) === wanted.toLowerCase();
 }
 
-/** Returns [startIndex, endIndex) of the heading subtree, ignoring headings inside code fences. */
-export function findHeadingSlice(lines: string[], wanted: string): [number, number] | null {
+/**
+ * Returns [startIndex, endIndex) of the heading subtree, ignoring headings inside code fences and HTML comments.
+ * Throws INCLUDE_HEADING_AMBIGUOUS when more than one heading matches, so a later duplicate is never silently skipped.
+ */
+export function findHeadingSlice(lines: string[], wanted: string, site?: Site): [number, number] | null {
   const fence = new FenceTracker();
-  let start = -1;
-  let level = 0;
+  const comments = new CommentTracker(lines);
+  const heads: { i: number; level: number; match: boolean }[] = [];
   for (let i = 0; i < lines.length; i++) {
-    if (fence.step(lines[i] as string)) continue;
-    const h = parseHeading(lines[i] as string);
-    if (!h) continue;
-    if (start < 0) {
-      if (headingMatches(h.text, wanted)) {
-        start = i;
-        level = h.level;
-      }
-    } else if (h.level <= level) {
-      return [start, i];
-    }
+    const line = lines[i] as string;
+    if (fence.step(line)) continue;
+    if (comments.step(line, i)) continue;
+    const h = parseHeading(line);
+    if (h) heads.push({ i, level: h.level, match: headingMatches(h.text, wanted) });
   }
-  return start < 0 ? null : [start, lines.length];
+  const hits = heads.filter((h) => h.match);
+  if (hits.length > 1) {
+    throw new SyncCtxError(
+      'INCLUDE_HEADING_AMBIGUOUS',
+      `heading "${wanted}" is ambiguous: matches lines ${hits.map((h) => h.i + 1).join(', ')}`,
+      site?.file,
+      site?.line,
+    );
+  }
+  const first = hits[0];
+  if (!first) return null;
+  const next = heads.find((h) => h.i > first.i && h.level <= first.level);
+  return [first.i, next ? next.i : lines.length];
+}
+
+const PLAIN_TEXT_EXT = /\.(?:md|mdx|markdown|txt)$/i;
+
+/** Wraps raw (non-Markdown) file lines in a backtick fence longer than any backtick run inside, so compaction never rewrites code. */
+export function fenceCode(rel: string, lines: string[]): string[] {
+  let ticks = 3;
+  for (const l of lines) for (const m of l.matchAll(/`+/g)) ticks = Math.max(ticks, m[0].length + 1);
+  const ext = path.posix.extname(rel).slice(1).toLowerCase();
+  const lang = /^[a-z0-9+#-]+$/.test(ext) ? ext : '';
+  const fence = '`'.repeat(ticks);
+  return [`${fence}${lang}`, ...lines, fence];
 }
 
 function readLines(real: string): string[] {
@@ -185,7 +206,7 @@ export function resolveInclude(arg: string, fromDir: string, ctx: IncludeContext
   let lines = all;
   let offset = 0;
   if (spec.heading) {
-    const slice = findHeadingSlice(all, spec.heading);
+    const slice = findHeadingSlice(all, spec.heading, site);
     if (!slice) fail(site, 'INCLUDE_HEADING', `heading "${spec.heading}" not found in ${rel}`);
     [offset] = slice as [number, number];
     lines = all.slice(...(slice as [number, number]));
@@ -199,16 +220,18 @@ export function resolveInclude(arg: string, fromDir: string, ctx: IncludeContext
     ctx.usedBytes = (ctx.usedBytes ?? 0) + Buffer.byteLength(lines.join('\n'), 'utf8');
     if (ctx.usedBytes > ctx.maxTotalBytes) fail(site, 'INCLUDE_LIMIT', `total expanded include size exceeds ${ctx.maxTotalBytes} bytes`);
   }
-  return { key, rel, lines: expandIncludes(lines, path.dirname(real), ctx, rel, offset, [...stack, key]) };
+  const expanded = expandIncludes(lines, path.dirname(real), ctx, rel, offset, [...stack, key]);
+  return { key, rel, lines: spec.heading || PLAIN_TEXT_EXT.test(rel) ? expanded : fenceCode(rel, expanded) };
 }
 
 function expandIncludes(lines: string[], fromDir: string, ctx: IncludeContext, file: string, offset: number, stack: string[]): string[] {
   const fence = new FenceTracker();
+  const comments = new CommentTracker(lines);
   const out: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string;
     const site = { file, line: offset + i + 1 };
-    if (fence.step(line, site.line)) {
+    if (fence.step(line, site.line) || comments.step(line, i)) {
       out.push(line);
       continue;
     }
