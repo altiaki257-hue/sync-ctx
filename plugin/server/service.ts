@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import { SyncCtxError, buildContext, compileContext, diffManifest, type CompileResult, type TargetDelta } from "sync-ctx/core";
+import { SyncCtxError, buildContext, compileContext, diffManifest, type BlockDelta, type CompileResult, type TargetDelta } from "sync-ctx/core";
 import type { agentStatusRpc, buildRpc, inspectRpc, listRpc, syncCtxSendDelta, toggleBlockTagRpc } from "../shared/contracts";
 import { formatDeltaText } from "../shared/deltaFormat";
 import { DEFAULT_INJECT_BYTES } from "../shared/settings";
@@ -41,12 +41,13 @@ const matchesSha = (current: string, expected: string): boolean => {
   return cur === exp || (exp.length === 12 && cur.startsWith(exp));
 };
 
-const changedBlock = (b: { key: string; tokens: number; text: string; previousText?: string }, detail?: boolean) => ({
-  key: b.key,
-  tokens: b.tokens,
-  ...(detail ? { text: b.text } : {}),
-  ...(detail && b.previousText !== undefined ? { previousText: b.previousText } : {}),
-});
+const changedBlock = (b: BlockDelta, detail?: boolean) => {
+  const head = { key: b.key, tokens: b.tokens };
+  if (!detail) return head;
+  // The formatter writes only the edits for such a block, so the full texts would be dead payload.
+  if (b.unitEdits) return { ...head, unitEdits: b.unitEdits };
+  return { ...head, text: b.text, ...(b.previousText !== undefined ? { previousText: b.previousText } : {}) };
+};
 
 /** Q18: everything a delta carries besides added/modified blocks; withdrawn texts only travel with `detail`. */
 const deltaExtras = (delta: TargetDelta, detail?: boolean) => ({
@@ -230,7 +231,7 @@ export class SyncCtxService {
       ...common,
       ...(delta
         ? {
-            deltaTokens: Math.min(delta.deltaTokens, delta.fullTokens),
+            deltaTokens: delta.deltaTokens,
             changedBlocks: changeCount(delta),
             reopenRecommended: entry.supersededTokens + delta.deltaTokens > current.tokens,
             blocks: {

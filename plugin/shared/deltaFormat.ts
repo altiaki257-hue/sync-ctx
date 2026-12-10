@@ -1,5 +1,17 @@
+/** Mirrors the core's `UnitEdit` (this file may not import it); `index` is 0-based into the OLD block's units. */
+export interface DeltaUnitEdit {
+  kind: "replace" | "insert" | "delete";
+  index: number;
+  totalOld: number;
+  anchor?: string;
+  afterAnchor?: string;
+  text?: string;
+}
+
 export interface DeltaFormatBlock {
   key: string;
+  /** When non-empty, only these units are written and `text`/`previousText` are ignored. */
+  unitEdits?: readonly DeltaUnitEdit[];
   /** Absent when the caller only has keys and token counts. */
   text?: string;
   /** Text the agent was given before this change; only on `modified` blocks, and only when the baseline kept it. */
@@ -39,6 +51,13 @@ function fenced(text: string): string {
 
 const oneLine = (s: string | undefined): string => (s === undefined ? "(none)" : s.replace(/[\r\n]+/g, " "));
 
+function unitParts(key: string, u: DeltaUnitEdit): string[] {
+  const was = `unit ${u.index + 1}/${u.totalOld} (was starting «${oneLine(u.anchor)}»)`;
+  if (u.kind === "delete") return [`\n## Removed: ${key} ${was}`];
+  const head = u.kind === "replace" ? `\n## Changed: ${key} ${was}` : `\n## Added: ${key} unit (${u.afterAnchor ? `after «${oneLine(u.afterAnchor)}»` : "at start"})`;
+  return u.text === undefined ? [head] : [head, fenced(u.text)];
+}
+
 /**
  * The one delta message: the client copies it and the server queues it to the agent, so both must call this and
  * nothing else. Pure on purpose (no node or React imports) so it is allowed in `shared/`.
@@ -52,6 +71,10 @@ export function formatDeltaText(d: DeltaFormatInput): string {
     if (b.text !== undefined) parts.push(fenced(b.text));
   }
   for (const b of d.modified) {
+    if (b.unitEdits && b.unitEdits.length > 0) {
+      for (const u of b.unitEdits) parts.push(...unitParts(b.key, u));
+      continue;
+    }
     parts.push(`\n## Changed: ${b.key}`);
     if (b.previousText !== undefined) parts.push("Previous:", fenced(b.previousText), ...(b.text !== undefined ? ["Updated:", fenced(b.text)] : []));
     else if (b.text !== undefined) parts.push(fenced(b.text));

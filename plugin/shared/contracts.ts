@@ -144,12 +144,21 @@ export const buildRpc = defineRpc({
   }),
 });
 
-const changedBlock = z.object({ key: z.string(), tokens: z.number(), text: z.string().optional(), previousText: z.string().optional() });
+const unitEdit = z.object({
+  kind: z.enum(["replace", "insert", "delete"]),
+  index: z.number(),
+  totalOld: z.number(),
+  anchor: z.string().optional(),
+  afterAnchor: z.string().optional(),
+  text: z.string().optional(),
+});
+
+const changedBlock = z.object({ key: z.string(), tokens: z.number(), text: z.string().optional(), previousText: z.string().optional(), unitEdits: z.array(unitEdit).optional() });
 
 export const agentStatusRpc = defineRpc({
   name: "sync-ctx.agent-status",
-  // `detail` adds block texts (`text`, `previousText`, removed text) to `blocks` (for copying the delta); without it
-  // only keys and token counts travel.
+  // `detail` adds block texts (`text`, `previousText`, removed text) to `blocks` (for copying the delta); a modified
+  // block with `unitEdits` carries those instead of `text`/`previousText`. Without it only keys and token counts travel.
   input: z.object({ workspaceId, agentId: z.string().min(1).max(256), detail: z.boolean().optional() }),
   output: z.object({
     status: z.enum(["none", "unknown", "fresh", "stale", "error", "busy", "disabled"]),
