@@ -36,7 +36,7 @@ test('Q3: findHeadingSlice and :outline skip headings inside comments', (t) => {
   const a = outputs(r).a!;
   assert.ok(a.startsWith('# Setup\nreal'), a);
   assert.doesNotMatch(a, /L2/);
-  assert.match(a, /`L4–L5` \*\*Setup\*\*/);
+  assert.match(a, /^- L4-5 Setup$/m);
 });
 
 test('Q19: typo-shaped directives outside comments are malformed; commented ones and @endpoint are not', (t) => {
@@ -213,7 +213,7 @@ test('O2: heading-only edits are reported as headingChanges, never an empty delt
   assert.deepEqual(diffManifest(v1, renamed).targets[0]!.headingChanges, []);
 });
 
-test('O1: historyTokens adds to reopen cost and disables resend', (t) => {
+test('O1: historyTokens adds to reopen cost and disables resend for changed targets only', (t) => {
   const [r1, r2] = twoCompiles(t, D(blk('## A', 'a')), D(blk('## A', 'b')));
   const plain = diffManifest(null, r2).targets[0]!;
   assert.equal(plain.resend, true);
@@ -221,7 +221,11 @@ test('O1: historyTokens adds to reopen cost and disables resend', (t) => {
   const withHistory = diffManifest(createManifest(r1), r2, undefined, { historyTokens: 5000 }).targets[0]!;
   assert.equal(withHistory.resend, false);
   assert.equal(withHistory.reopenCostTokens, withHistory.fullTokens + 5000);
-  assert.equal(diffManifest(null, r2, undefined, { historyTokens: 1 }).targets[0]!.resend, false);
+  assert.equal(withHistory.status, 'changed');
+  // A brand-new target has no prior slice in the agent's history, so it must still be sent whole.
+  const added = diffManifest(null, r2, undefined, { historyTokens: 1 }).targets[0]!;
+  assert.equal(added.status, 'added');
+  assert.equal(added.resend, true);
 });
 
 test('Q24: check --fail-stale exits 3 when outputs are missing or stale', (t) => {

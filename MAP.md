@@ -10,7 +10,7 @@ plugin can import it directly. Pipeline: frontmatter -> parser (+includes) -> me
 | `src/core/markdown.ts` | Fence and multi-line comment trackers, ATX heading parse/shift, slugify, directive-typo shape, table/inline-code helpers. |
 | `src/core/frontmatter.ts` | `splitFrontmatter`, strict YAML-subset parser, schema validation (targets, groups, requires cycles, budgets). |
 | `src/core/includes.ts` | `@include` parsing, root/secret/symlink/size/depth/cycle checks, heading (ambiguity-checked) and line-range slicing, code-fence wrapping of non-Markdown includes. |
-| `src/core/outline.ts` | Pure, zero-dep structural outlines for `@include path:outline` (Markdown headings, TS/JS exports, Python defs) with 1-based line numbers. |
+| `src/core/outline.ts` | Pure, zero-dep structural outlines for `@include path:outline` (Markdown `- L7-22 Title`; TS/JS ES/CJS exports + `.d.ts` ambient decls; Python defs/classes/decorators/constants) with `L28-114` spans. `findCodeSymbols(text, ext)` returns `CodeSymbol`s (name, kind, start/end/docStart lines, signature) for reuse by `@include path#symbol`. JSX-, regex- and template-aware lexer; flags `incomplete` on unbalanced input. |
 | `src/core/parser.ts` | Body walk: directives, scopes, heading stack, chunks; `parseExpr`; `resolveMembership` (requires fixpoint); `levelsMatch`. |
 | `src/core/optimize.ts` | `estimateTokens`, `compactMarkdown`, `renderTarget` (breadcrumbs, dedup, block records). |
 | `src/core/source.ts` | `loadSource`/`parseSource`: root + realpath(.native) confinement, 512 KiB cap, `sourceText` seam (unsaved buffers), `rawSha` (raw bytes) vs `sourceSha` (BOM/LF-normalized), transitive `dependencies`. |

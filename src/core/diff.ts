@@ -42,7 +42,10 @@ export interface DiffResult {
 }
 
 export interface DiffOptions {
-  /** Tokens of conversation history a fresh session would have to replay; > 0 disables `resend`. */
+  /**
+   * Tokens of conversation history a fresh session would have to replay; > 0 disables `resend` for
+   * changed targets (an `added` target always resends: the agent has no prior slice to patch).
+   */
   historyTokens?: number;
 }
 
@@ -193,7 +196,7 @@ export function diffManifest(prev: Manifest | null, next: CompileResult, tokeniz
   const history = options?.historyTokens ?? 0;
   const targets: TargetDelta[] = [];
   const resendFor = (status: TargetStatus, deltaTokens: number, tokens: number): boolean =>
-    history > 0 ? false : status === 'added' || deltaTokens >= tokens;
+    status === 'added' || (history === 0 && deltaTokens >= tokens);
   for (const t of next.targets) {
     const old = prev && Object.hasOwn(prev.targets, t.target) ? prev.targets[t.target] : undefined;
     const base = { target: t.target, fullTokens: t.tokens, reopenCostTokens: t.tokens + history };

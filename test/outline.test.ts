@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { SyncCtxError, compileContext, estimateTokens, inspectContext } from '../src/core/index.js';
+import { SyncCtxError, compileContext, estimateTokens, findCodeSymbols, inspectContext } from '../src/core/index.js';
 import { fm, outputs, workspace } from './helpers.js';
 
 type Ws = Parameters<typeof workspace>[0];
@@ -54,10 +54,10 @@ test('markdown outline: nested ranges, fenced headings ignored', (t) => {
     out,
     [
       '_Outline of `docs/spec.md` (21 lines):_',
-      '- `L1–L21` **Spec Title**',
-      '  - `L5–L18` **Server Hooks**',
-      '    - `L15–L18` **agent.open.before**',
-      '  - `L19–L21` **Other**',
+      '- L1-21 Spec Title',
+      '  - L5-18 Server Hooks',
+      '    - L15-18 agent.open.before',
+      '  - L19-21 Other',
       '',
     ].join('\n'),
   );
@@ -66,7 +66,7 @@ test('markdown outline: nested ranges, fenced headings ignored', (t) => {
 test('markdown outline survives compact and never becomes a parent heading', (t) => {
   const plain = outline(t, 'spec.md', MD);
   const compact = outline(t, 'spec.md', MD, { compact: true });
-  assert.ok(compact.includes('`L5–L18` **Server Hooks**'), compact);
+  assert.ok(compact.includes('- L5-18 Server Hooks'), compact);
   assert.ok(!/^#/m.test(compact));
   assert.equal(compact.split('\n').filter(Boolean).length, plain.split('\n').filter(Boolean).length);
   const ws = workspace(t, { 'spec.md': MD });
@@ -113,8 +113,8 @@ test('ts outline: exports with line numbers, comments/templates ignored, signatu
     out,
     [
       '```ts',
-      'export async function fetchAll(url: string, opts: { retries: number } = { retries: 1 }): Promise<string[]> // L10',
-      'export class Foo extends Bar // L18',
+      'export async function fetchAll(url: string, opts: { retries: number } = { retries: 1 }): Promise<string[]> // L10-16',
+      'export class Foo extends Bar // L18-20',
       'export interface Shape // L21',
       'export type Id<T = string> // L22',
       'export const MAX // L23',
@@ -130,7 +130,7 @@ test('ts outline: exports with line numbers, comments/templates ignored, signatu
 
 test('js outline uses js fence; empty outline is one comment line', (t) => {
   assert.equal(outline(t, 'a.mjs', 'export const x = 1;\n'), '```js\nexport const x // L1\n```\n');
-  assert.equal(outline(t, 'b.ts', 'const a = 1;\nconst b = 2;\n'), '```ts\n// (no exported symbols in b.ts, 2 lines)\n```\n');
+  assert.equal(outline(t, 'b.ts', 'const a = 1;\nconst b = 2;\n'), '```ts\n// (no ES/CJS exports found)\n```\n');
 });
 
 test('ts outline survives compact byte-for-byte', (t) => {
@@ -168,11 +168,11 @@ test('python outline: classes, defs, methods; docstrings and comments ignored', 
     outline(t, 'm.py', PY),
     [
       '```py',
-      'class Svc(Base) # L8',
-      '    def run(self, a: int, b: str = "x") -> None # L14',
+      'class Svc(Base) # L8-18',
+      '    def run(self, a: int, b: str = "x") -> None # L14-16',
       '    async def go(self) # L18',
-      'def top(a, b) # L20',
-      'async def atop() -> int # L23',
+      'def top(a, b) # L20-21',
+      'async def atop() -> int # L23-24',
       '```',
       '',
     ].join('\n'),
@@ -228,4 +228,116 @@ test('token savings: outline of compiler.ts vs whole file', (t) => {
   console.log(`outline tokens ${estimateTokens(slim)} vs full ${estimateTokens(full)} (saved ${(saved * 100).toFixed(1)}%)`);
   assert.ok(saved > 0.6, `saved ${saved}`);
   assert.ok(slim.includes('export function compileContext'), slim);
+});
+
+const sigs = (text: string, ext: string): string[] => findCodeSymbols(text, ext).symbols.map((s) => `${s.signature} L${s.startLine}-${s.endLine}`);
+
+test('Q7: JSX text apostrophes and // do not desync later exports', () => {
+  const src = "export function A() {\n  return <b>don't</b>;\n}\nexport const B = () => <p>see // here {x}</p>;\nexport const C = 1;\n";
+  const r = findCodeSymbols(src, '.tsx');
+  assert.deepEqual(sigs(src, '.tsx'), ['export function A() L1-3', 'export const B = () => L4-4', 'export const C L5-5']);
+  assert.equal(r.incomplete, false);
+  assert.deepEqual(sigs('export const X = <div>{a}</div>;\nexport const Y = <><i>it\'s</i></>;\nexport const Z = 2;\n', '.jsx').map((s) => s.split(' ')[2]), ['X', 'Y', 'Z']);
+});
+
+test('Q7: regex after return/typeof/case is a regex, not division; unclosed brace flags incomplete', (t) => {
+  const src = 'export function f(s: string) {\n  return /[{]/.test(s);\n}\nexport const g = 2;\n';
+  assert.deepEqual(sigs(src, '.ts'), ['export function f(s: string) L1-3', 'export const g L4-4']);
+  assert.equal(findCodeSymbols(src, '.ts').incomplete, false);
+  assert.equal(findCodeSymbols('function h(x) { switch (x) { case /"/.test(x): return 1; } }\nexport const k = 1;\n', '.js').symbols[0]?.name, 'k');
+  const out = outline(t, 'u.ts', 'export function f() {\n  if (x) {\n');
+  assert.equal(out, '```ts\nexport function f() // L1-2\n// outline may be incomplete\n```\n');
+  assert.equal(findCodeSymbols('const s = `open\n', '.ts').incomplete, true);
+});
+
+test('Q14: arrow params, generics and object return types are kept', () => {
+  const src = [
+    'export const f = async <T,>(a: T, b: { x: number }): Promise<{ ok: boolean }> => {',
+    '  return { ok: true };',
+    '};',
+    'export const h = (x: number): { y: number } => ({ y: x });',
+    'export function obj(a: A): { a: number; b: string } {',
+    '  return null!;',
+    '}',
+    'export const plain = (1 + 2) * 3;',
+    'export const fn = function named(a: string) {',
+    '};',
+  ].join('\n');
+  assert.deepEqual(sigs(src, '.ts'), [
+    'export const f = async <T,>(a: T, b: { x: number }): Promise<{ ok: boolean }> => L1-3',
+    'export const h = (x: number): { y: number } => L4-4',
+    'export function obj(a: A): { a: number; b: string } L5-7',
+    'export const plain L8-8',
+    'export const fn = function named(a: string) L9-10',
+  ]);
+});
+
+test('Q15: CommonJS, ambient .d.ts, Python constants and honest empty messages', (t) => {
+  const cjs = "module.exports = { a, b: 1, run() {} };\nexports.x = function (a, b) { return a; };\nexports.VERSION = '1';\nmodule.exports.y = (q) => q;\n";
+  assert.deepEqual(sigs(cjs, '.cjs'), ['module.exports = { a, b, run } L1-1', 'exports.x = function (a, b) L2-2', 'exports.VERSION L3-3', 'module.exports.y = (q) => L4-4']);
+  const dts = "declare function f(a: string): void;\ndeclare const VERSION: string;\ndeclare namespace NS {\n  function g(): void;\n}\ndeclare module 'foo' {\n  export function h(): void;\n}\n";
+  assert.equal(
+    outline(t, 'types/x.d.ts', dts),
+    "```ts\ndeclare function f(a: string): void // L1\ndeclare const VERSION: string // L2\ndeclare namespace NS // L3-5\ndeclare module 'foo' // L6-8\n  export function h(): void // L7\n```\n",
+  );
+  assert.deepEqual(findCodeSymbols(dts, '.ts').symbols.map((s) => s.name), ['h'], 'declare is only ambient in .d.ts');
+  const py = 'MAX_RETRIES = 5\nTIMEOUT: float = 1.5\nname: Final = "x"\nlower = 2\nX == 1\n';
+  assert.deepEqual(sigs(py, '.py'), ['MAX_RETRIES L1-1', 'TIMEOUT: float L2-2', 'name: Final L3-3']);
+  assert.equal(outline(t, 'e.js', 'const a = 1;\n'), '```js\n// (no ES/CJS exports found)\n```\n');
+  assert.equal(outline(t, 'e.py', 'x = 1\n'), '```py\n# (no top-level defs, classes, or constants found)\n```\n');
+});
+
+test('Q27: Python escaped docstring quotes, decorators and TYPE_CHECKING-guarded defs', (t) => {
+  const py = [
+    '"""Doc with \\""" escaped; def fake(): pass"""',
+    'if TYPE_CHECKING:',
+    '    def typed(a: int) -> int: ...',
+    'try:',
+    '    import fast',
+    'except ImportError:',
+    '    def fallback():',
+    '        pass',
+    '',
+    '@dataclass(frozen=True)',
+    'class P:',
+    '    """x \\""" def hidden(): y"""',
+    '    @property',
+    '    def b(self) -> int:',
+    '        return 1',
+  ].join('\n');
+  assert.equal(
+    outline(t, 'm.py', py),
+    [
+      '```py',
+      'def typed(a: int) -> int # L3',
+      'def fallback() # L7-8',
+      '@dataclass(frozen=True)',
+      'class P # L11-15',
+      '    @property',
+      '    def b(self) -> int # L14-15',
+      '```',
+      '',
+    ].join('\n'),
+  );
+  const syms = findCodeSymbols(py, '.py').symbols;
+  assert.deepEqual(
+    syms.map((s) => [s.name, s.kind, s.docStartLine, s.startLine, s.endLine]),
+    [
+      ['typed', 'function', 3, 3, 3],
+      ['fallback', 'function', 7, 7, 8],
+      ['P', 'class', 10, 11, 15],
+      ['P.b', 'method', 13, 14, 15],
+    ],
+  );
+  assert.equal(findCodeSymbols('x = """open\n', '.py').incomplete, true);
+});
+
+test('O5: findCodeSymbols spans and JSDoc docStartLine', () => {
+  const src = ['/**', ' * Adds.', ' */', 'export function add(a: number, b: number): number {', '  return a + b;', '}', '', '/** One-liner. */', 'export const ONE = 1;', 'export type T = {', '  a: 1;', '};'].join('\r\n');
+  assert.deepEqual(findCodeSymbols(src, 'ts').symbols, [
+    { name: 'add', kind: 'function', startLine: 4, endLine: 6, docStartLine: 1, signature: 'export function add(a: number, b: number): number' },
+    { name: 'ONE', kind: 'variable', startLine: 9, endLine: 9, docStartLine: 8, signature: 'export const ONE' },
+    { name: 'T', kind: 'type', startLine: 10, endLine: 12, docStartLine: 10, signature: 'export type T' },
+  ]);
+  assert.throws(() => findCodeSymbols('x', '.json'), (e: unknown) => e instanceof SyncCtxError && e.code === 'INCLUDE_OUTLINE');
 });

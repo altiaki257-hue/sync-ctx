@@ -13,23 +13,31 @@ export function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
 
-const TOKEN_RE = /[A-Za-z]+|[0-9]+|[^\S\n]+|\n+|[^\sA-Za-z0-9]/g;
+const TOKEN_RE =
+  /[|:+-]*-{3,}[|:+-]*|([^\sA-Za-z0-9])\1{2,}|===|!==|\*\*|=>|\/\/|\/\*|\*\/|<\/|\/>|->|::|<=|>=|&&|\|\||\?\?|\?\.|[A-Za-z]+|[0-9]+|\n+[^\S\n]*|[^\S\n]+|[^\sA-Za-z0-9]+/g;
+const RULE_RUN = /^[|:+-]*-{3,}[|:+-]*$|^(.)\1{2,}$/;
+const OPERATORS = new Set(['===', '!==', '**', '=>', '//', '/*', '*/', '</', '/>', '->', '::', '<=', '>=', '&&', '||', '??', '?.']);
 
 /**
- * Deterministic BPE approximation. Word runs cost ~1 token per 5 letters, digit runs per 3,
- * each symbol 1 (so punctuation-dense code costs more than prose), newline runs 1, and
- * indentation ~1 per 4 spaces while single spaces merge into the next word.
+ * Deterministic, zero-dependency BPE approximation, calibrated (O9) to ~3.2-4.5 chars/token on prose and
+ * TS/Python source. Word runs cost 1 per 6 letters, digit runs per 3; a newline run plus the following
+ * indentation is 1 token (+1 per 8 columns); other whitespace runs of 2+ cost 1 per 8 and single spaces are free
+ * (BPE merges them into the next token, punctuation included). Rules and repeated punctuation (`---`,
+ * `|----|---|`, `===`, `...`) cost 1 per 8 chars, the common 2-3 char operators listed in `OPERATORS` 1, and
+ * any other punctuation cluster 1 per 2 chars.
  */
 export function estimateTokens(text: string): number {
   let n = 0;
   for (const m of text.matchAll(TOKEN_RE)) {
     const s = m[0];
     const c = s.charCodeAt(0);
-    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) n += Math.ceil(s.length / 5);
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) n += Math.ceil(s.length / 6);
     else if (c >= 48 && c <= 57) n += Math.ceil(s.length / 3);
-    else if (c === 10) n += 1;
-    else if (c === 32 || c === 9 || /^\s/.test(s)) n += s.length >= 2 ? Math.ceil(s.length / 4) : 0;
-    else n += 1;
+    else if (c === 10) n += 1 + Math.floor((s.length - s.lastIndexOf('\n') - 1) / 8);
+    else if (/^\s/.test(s)) n += s.length >= 2 ? Math.ceil(s.length / 8) : 0;
+    else if (s.length >= 3 && RULE_RUN.test(s)) n += Math.ceil(s.length / 8);
+    else if (OPERATORS.has(s)) n += 1;
+    else n += Math.ceil(s.length / 2);
   }
   return n;
 }

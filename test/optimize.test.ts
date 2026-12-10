@@ -163,3 +163,40 @@ test('demo fixture: token savings vs sending the master to every agent', (t) => 
   assert.ok(!out.planner!.includes('## Testing'));
   assert.ok(!out.reviewer!.includes('Write tests first'));
 });
+
+test('O9: estimateTokens folds rules, counts operators once, keeps realistic ratios', () => {
+  // Was 31 (one per symbol); BPE merges dash runs into a few tokens.
+  assert.ok(estimateTokens('|------------------|----------|') <= 10, String(estimateTokens('|------------------|----------|')));
+  assert.equal(estimateTokens('---'), 1);
+  assert.equal(estimateTokens('========'), 1);
+  assert.equal(estimateTokens('...'), 1);
+  for (const op of ['===', '!==', '=>', '//', '/*', '*/', '**', '</', '/>', '->', '::', '<=', '>=', '&&', '||', '??', '?.']) assert.equal(estimateTokens(op), 1, op);
+  // 9 single-letter words + 8 operators; single spaces next to them are free.
+  assert.equal(estimateTokens('a === b && c !== d => e ?? f?.g'), 13);
+  assert.equal(estimateTokens('a=b'), estimateTokens('a = b'));
+  const ratio = (s: string): number => s.length / estimateTokens(s);
+  const prose =
+    'The worker retries failed jobs when the lease expires, then reports progress to the coordinator. ' +
+    'Each agent receives only the slice of shared context that matches its role, which keeps prompts short and cacheable.';
+  const ts = [
+    'export function compileContext(file: string, options: CompileOptions = {}): CompileResult {',
+    '  const source = loadSource(file, options);',
+    '  const targets = source.doc.targets.map((target) => renderTarget(source.doc, target, options));',
+    '  if (targets.length === 0) throw new SyncCtxError("NO_TARGETS", "no targets", file);',
+    '  return { file, targets, dependencies: [...source.dependencies].sort() };',
+    '}',
+  ].join('\n');
+  const py = [
+    'def load_config(path: str, *, strict: bool = False) -> dict[str, object]:',
+    '    """Read the config file and validate every key."""',
+    '    with open(path, encoding="utf-8") as handle:',
+    '        data = json.load(handle)',
+    '    if strict and "version" not in data:',
+    '        raise ValueError("missing version")',
+    '    return data',
+  ].join('\n');
+  for (const [name, text] of [['prose', prose], ['ts', ts], ['py', py]] as const) {
+    const r = ratio(text);
+    assert.ok(r >= 3.2 && r <= 4.5, `${name} ${r.toFixed(2)} chars/token`);
+  }
+});
