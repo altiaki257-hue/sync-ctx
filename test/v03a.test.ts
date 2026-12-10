@@ -49,8 +49,9 @@ test('Q19: typo-shaped directives outside comments are malformed; commented ones
   assert.equal(outputs(compileSrc(t, ok)).a, 'x\n');
 });
 
-test('Q4: compaction strips comments on | lines but keeps their spacing', () => {
-  assert.equal(compactMarkdown('a | b <!-- c -->   \n<!-- | -->\nz'), 'a | b    \nz');
+test('Q4: compaction strips comments on | lines; a non-table | line is prose (O7 contract; was: spacing kept)', () => {
+  // Trailing blanks before a non-blank line follow the prose hard-break rule (kept as two spaces).
+  assert.equal(compactMarkdown('a | b <!-- c -->   \n<!-- | -->\nz'), 'a | b  \nz');
 });
 
 test('Q22: comments never span fences; indented code and <pre> pass through verbatim', () => {

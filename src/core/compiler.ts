@@ -82,7 +82,11 @@ export function compileContext(sourcePath: string, options: CompileOptions = {})
   }
   fm.targets.forEach((target, i) => {
     for (const d of rendered[i]!.deduped) {
-      warnings.push({ code: 'DEDUPED', target, line: d.line, message: `${target}: block ${d.key} duplicates an earlier block; replaced by a pointer` });
+      const c = d.containedIn;
+      const message = c
+        ? `${target}: block ${d.key} is contained in ${c.rel} L${c.startLine}-${c.endLine} included at line ${c.line}; replaced by a pointer`
+        : `${target}: block ${d.key} duplicates an earlier block; replaced by a pointer`;
+      warnings.push({ code: 'DEDUPED', target, line: d.line, message });
     }
     const req = Object.hasOwn(fm.requires, target) ? fm.requires[target]! : [];
     if (req.length && !members.get(target)!.requiresFired && targets[i]!.blocks.length > 0) {

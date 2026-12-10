@@ -1,5 +1,6 @@
 import type { BlockRecord, CompileResult, HeadingChange, Manifest, ManifestBlock, MovedBlock, Tokenizer } from './types.js';
-import { estimateTokens } from './optimize.js';
+import { estimateTokens, sha256 } from './optimize.js';
+import { FenceTracker, findGfmTables, parseHeading } from './markdown.js';
 
 export interface BlockDelta {
   key: string;
@@ -8,6 +9,201 @@ export interface BlockDelta {
   text: string;
   /** Old text of a `modified` block, when the baseline manifest carried block text. */
   previousText?: string;
+  /** Verified unit-level patch from `previousText` to `text` (O3); when present `deltaTokens` counts it, not `tokens`. */
+  unitEdits?: UnitEdit[];
+}
+
+/**
+ * One edit against the units of the OLD block text (`splitBlockUnits`); all edits of a set apply simultaneously.
+ * `replace`/`delete`: `index` is the old unit, `anchor` its (unique) anchor. `insert`: the unit goes before old unit
+ * `index` (`index === totalOld` appends), after the old unit whose unique anchor is `afterAnchor` (none at index 0).
+ * `text` is the whole unit, trailing newline(s) included; never a `-`/`+` line diff.
+ */
+export interface UnitEdit {
+  kind: 'replace' | 'insert' | 'delete';
+  index: number;
+  totalOld: number;
+  anchor?: string;
+  afterAnchor?: string;
+  text?: string;
+}
+
+const LIST_MARK = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/;
+
+/** Column width of `s` (tabs stop every 4), up to the first non-blank char when `leadingOnly`. */
+const widthOf = (s: string, leadingOnly: boolean): number => {
+  let col = 0;
+  for (const ch of s) {
+    if (ch === '\t') col += 4 - (col % 4);
+    else if (ch === ' ' || !leadingOnly) col++;
+    else break;
+  }
+  return col;
+};
+
+/**
+ * Splits block text into structural units such that `units.join('') === text`: each unit keeps its trailing
+ * newline and the blank lines after it. Fenced code and GFM tables are atomic; prose splits at blank lines; each
+ * top-level list item is one unit together with its indented (or lazy) continuation lines and nested lists.
+ */
+export function splitBlockUnits(text: string): string[] {
+  if (text === '') return [];
+  const lines = text.split('\n');
+  const tables = new Map(findGfmTables(lines));
+  const fence = new FenceTracker();
+  const starts: number[] = [];
+  let kind: 'para' | 'list' | 'atomic' = 'atomic';
+  let contentCol = 0;
+  let sawBlank = false;
+  let tableEnd = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string;
+    const wasFenced = fence.open !== null;
+    const opensFence = fence.step(line) && !wasFenced;
+    if (wasFenced || i < tableEnd) continue;
+    if (line.trim() === '') {
+      sawBlank = true;
+      continue;
+    }
+    const indent = widthOf(line, true);
+    const list = LIST_MARK.exec(line);
+    let fresh: boolean;
+    if (starts.length === 0) fresh = true;
+    else if (kind === 'list' && indent >= contentCol) fresh = false;
+    else fresh = opensFence || tables.has(i) || parseHeading(line) !== null || list !== null || kind === 'atomic' || sawBlank;
+    sawBlank = false;
+    if (!fresh) continue;
+    starts.push(i);
+    if (tables.has(i)) tableEnd = tables.get(i) as number;
+    if (opensFence || tables.has(i) || parseHeading(line)) kind = 'atomic';
+    else if (list) {
+      kind = 'list';
+      contentCol = widthOf(list[0], false) + (list[3] === '' ? 1 : 0);
+    } else kind = 'para';
+  }
+  if (starts.length === 0) return [text];
+  starts[0] = 0;
+  const offsets: number[] = [];
+  for (let i = 0, at = 0; i < lines.length; i++) {
+    offsets.push(at);
+    at += (lines[i] as string).length + 1;
+  }
+  return starts.map((s, u) => text.slice(offsets[s], u + 1 < starts.length ? offsets[starts[u + 1] as number] : text.length));
+}
+
+/** First non-empty line, first 8 words, clipped to 60 chars. */
+function unitAnchor(unit: string): string {
+  const line = unit.split('\n').find((l) => l.trim() !== '') ?? '';
+  return line.trim().split(/\s+/).slice(0, 8).join(' ').slice(0, 60);
+}
+
+function anchorCounts(units: readonly string[]): { anchors: string[]; unique: (a: string | undefined) => boolean } {
+  const anchors = units.map(unitAnchor);
+  const counts = new Map<string, number>();
+  for (const a of anchors) counts.set(a, (counts.get(a) ?? 0) + 1);
+  return { anchors, unique: (a) => a !== undefined && a !== '' && counts.get(a) === 1 };
+}
+
+/** Applies `edits` to `oldText` by index, checking every anchor (unique and matching); null when any check fails. */
+export function applyUnitEdits(oldText: string, edits: readonly UnitEdit[]): string | null {
+  const units = splitBlockUnits(oldText);
+  const { anchors, unique } = anchorCounts(units);
+  const replaced = new Map<number, string>();
+  const inserts = new Map<number, string[]>();
+  for (const e of edits) {
+    if (e.totalOld !== units.length || !Number.isInteger(e.index) || e.index < 0) return null;
+    if (e.kind === 'insert') {
+      if (e.index > units.length || e.text === undefined) return null;
+      if (e.index === 0 ? e.afterAnchor !== undefined : e.afterAnchor !== anchors[e.index - 1] || !unique(e.afterAnchor)) return null;
+      inserts.set(e.index, [...(inserts.get(e.index) ?? []), e.text]);
+      continue;
+    }
+    if (e.index >= units.length || replaced.has(e.index)) return null;
+    if (e.anchor !== anchors[e.index] || !unique(e.anchor)) return null;
+    if (e.kind === 'replace' ? e.text === undefined : e.text !== undefined) return null;
+    replaced.set(e.index, e.text ?? '');
+  }
+  let out = '';
+  for (let k = 0; k <= units.length; k++) {
+    out += (inserts.get(k) ?? []).join('');
+    if (k < units.length) out += replaced.get(k) ?? units[k];
+  }
+  return out;
+}
+
+/** Token cost of sending `edits`: unit text plus its anchor and ~2 tokens of framing per edit. */
+export function unitEditTokens(edits: readonly UnitEdit[], tokenizer: Tokenizer = estimateTokens): number {
+  return edits.reduce((s, e) => s + tokenizer(e.text ?? '') + tokenizer(e.anchor ?? e.afterAnchor ?? '') + 2, 0);
+}
+
+const MAX_LCS_CELLS = 250_000;
+
+/** Index pairs of a longest common subsequence of equal units. */
+function lcsPairs(a: readonly string[], b: readonly string[]): [number, number][] {
+  if (a.length * b.length > MAX_LCS_CELLS) return [];
+  const dp = Array.from({ length: a.length + 1 }, () => new Int32Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      dp[i]![j] = a[i] === b[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+    }
+  }
+  const pairs: [number, number][] = [];
+  for (let i = 0, j = 0; i < a.length && j < b.length; ) {
+    if (a[i] === b[j]) pairs.push([i++, j++]);
+    else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) i++;
+    else j++;
+  }
+  return pairs;
+}
+
+/**
+ * Verified unit-level patch turning `oldText` into `newText`, or undefined to fall back to the whole block. Only
+ * for blocks of >= `minBlockTokens` (default 150) with >= 2 old units. Falls back when more than half the units
+ * change, when the edits cost >= 75% of the new block, when any edited unit's anchor is empty or not unique among
+ * the old units, or when `applyUnitEdits` does not rebuild `newText` byte-for-byte (sha256).
+ */
+export function computeUnitEdits(oldText: string, newText: string, tokenizer: Tokenizer = estimateTokens, minBlockTokens = 150): UnitEdit[] | undefined {
+  const newTokens = tokenizer(newText);
+  if (Math.max(tokenizer(oldText), newTokens) < minBlockTokens) return undefined;
+  const o = splitBlockUnits(oldText);
+  const n = splitBlockUnits(newText);
+  if (o.length < 2) return undefined;
+  let p = 0;
+  while (p < o.length && p < n.length && o[p] === n[p]) p++;
+  let s = 0;
+  while (s < o.length - p && s < n.length - p && o[o.length - 1 - s] === n[n.length - 1 - s]) s++;
+  const om = o.slice(p, o.length - s);
+  const nm = n.slice(p, n.length - s);
+  const { anchors } = anchorCounts(o);
+  const edits: UnitEdit[] = [];
+  let oi = 0;
+  let nj = 0;
+  for (const [ai, aj] of [...lcsPairs(om, nm), [om.length, nm.length] as [number, number]]) {
+    const k = Math.min(ai - oi, aj - nj);
+    for (let x = 0; x < ai - oi; x++) {
+      const index = p + oi + x;
+      if (x < k) edits.push({ kind: 'replace', index, totalOld: o.length, anchor: anchors[index] as string, text: nm[nj + x] as string });
+      else edits.push({ kind: 'delete', index, totalOld: o.length, anchor: anchors[index] as string });
+    }
+    for (let y = k; y < aj - nj; y++) {
+      const index = p + ai;
+      const e: UnitEdit = { kind: 'insert', index, totalOld: o.length, text: nm[nj + y] as string };
+      if (index > 0) e.afterAnchor = anchors[index - 1] as string;
+      edits.push(e);
+    }
+    oi = ai + 1;
+    nj = aj + 1;
+  }
+  if (edits.length === 0) return undefined;
+  if (edits.length > 0.5 * Math.max(o.length, n.length)) return undefined;
+  if (unitEditTokens(edits, tokenizer) >= 0.75 * newTokens) return undefined;
+  const { unique } = anchorCounts(o);
+  for (const e of edits) {
+    if (e.kind === 'insert' ? e.index > 0 && !unique(e.afterAnchor) : !unique(e.anchor)) return undefined;
+  }
+  const rebuilt = applyUnitEdits(oldText, edits);
+  if (rebuilt === null || sha256(rebuilt) !== sha256(newText)) return undefined;
+  return edits;
 }
 
 export type TargetStatus = 'unchanged' | 'changed' | 'added' | 'removed';
@@ -223,7 +419,11 @@ export function diffManifest(prev: Manifest | null, next: CompileResult, tokeniz
     const added = mb.added.map(toDelta);
     const modified = mb.modified.map(({ block, old: o }) => {
       const d = toDelta(block);
-      if (o.text !== undefined) d.previousText = o.text;
+      if (o.text !== undefined) {
+        d.previousText = o.text;
+        const edits = computeUnitEdits(o.text, block.text, tokenizer);
+        if (edits) d.unitEdits = edits;
+      }
       return d;
     });
     const removed = mb.removed.map((b) => b.key);
@@ -234,7 +434,7 @@ export function diffManifest(prev: Manifest | null, next: CompileResult, tokeniz
     const deltaTokens =
       changes === 0
         ? t.tokens
-        : [...added, ...modified].reduce((s, b) => s + b.tokens + tokenizer(b.key), 0) +
+        : [...added, ...modified].reduce((s, b) => s + (b.unitEdits ? unitEditTokens(b.unitEdits, tokenizer) : b.tokens) + tokenizer(b.key), 0) +
           (removed.length ? tokenizer(removed.join('\n')) : 0) +
           mb.moved.reduce((s, mv) => s + tokenizer(`${mv.fromKey} -> ${mv.toKey}`), 0) +
           headingChanges.reduce((s, h) => s + tokenizer(`${h.before ?? ''} -> ${h.after ?? ''}`), 0);

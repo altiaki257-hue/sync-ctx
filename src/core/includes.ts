@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { SyncCtxError } from './types.js';
-import { outlineSource } from './outline.js';
+import { findCodeSymbols, outlineSource, type CodeSymbol } from './outline.js';
 import { CommentTracker, DIRECTIVE_LIKE, FenceTracker, normalizeNewlines, parseHeading, slugify, stripInlineCode } from './markdown.js';
 
 export const MAX_INCLUDE_BYTES = 512 * 1024;
@@ -32,10 +32,20 @@ export interface Site {
   line: number;
 }
 
+/** Raw-file span an include expanded: 1-based inclusive lines of `rel` (O12 containment dedup). */
+export interface IncludeSpan {
+  rel: string;
+  startLine: number;
+  endLine: number;
+  /** `:outline` text is derived, not a raw span, so it never contains or is contained by another include. */
+  isOutline?: boolean;
+}
+
 export interface IncludeResult {
   key: string;
   rel: string;
   lines: string[];
+  span: IncludeSpan;
 }
 
 const INCLUDE_LINE = /^\s*@include(?:\s+(.*?))?\s*$/;
@@ -193,9 +203,14 @@ export function resolveInclude(arg: string, fromDir: string, ctx: IncludeContext
       if (ctx.usedBytes > ctx.maxTotalBytes) fail(site, 'INCLUDE_LIMIT', `total expanded include size exceeds ${ctx.maxTotalBytes} bytes`);
     }
     // Leaf: outline text is never scanned for nested @include directives.
-    return { key: `outline:${rel}`, rel, lines: outlineSource(rel, all, site) };
+    return { key: `outline:${rel}`, rel, lines: outlineSource(rel, all, site), span: { rel, startLine: 1, endLine: all.length, isOutline: true } };
   }
-  const selector = spec.heading ? `#${slugify(spec.heading)}` : spec.range ? `:L${spec.range[0]}-L${spec.range[1]}` : '';
+  const symbolMode = spec.heading !== undefined && SYMBOL_EXT.test(rel);
+  const selector = spec.heading
+    ? `#${symbolMode ? spec.heading : slugify(spec.heading)}`
+    : spec.range
+      ? `:L${spec.range[0]}-L${spec.range[1]}`
+      : '';
   const key = rel + selector;
   if (stack.includes(key) || stack.includes(rel)) {
     fail(site, 'INCLUDE_CYCLE', `circular include: ${[...stack, key].join(' -> ')}`);
@@ -205,15 +220,22 @@ export function resolveInclude(arg: string, fromDir: string, ctx: IncludeContext
   const all = readLines(real);
   let lines = all;
   let offset = 0;
-  if (spec.heading) {
+  let end = all.length;
+  if (symbolMode) {
+    const [a, b] = findSymbolSpan(all, rel, spec.heading as string, site);
+    offset = a - 1;
+    end = b;
+    lines = all.slice(a - 1, b);
+  } else if (spec.heading) {
     const slice = findHeadingSlice(all, spec.heading, site);
     if (!slice) fail(site, 'INCLUDE_HEADING', `heading "${spec.heading}" not found in ${rel}`);
-    [offset] = slice as [number, number];
-    lines = all.slice(...(slice as [number, number]));
+    [offset, end] = slice as [number, number];
+    lines = all.slice(offset, end);
   } else if (spec.range) {
     const [a, b] = spec.range;
     if (b > all.length) fail(site, 'INCLUDE_RANGE', `line range L${a}-L${b} out of bounds (${rel} has ${all.length} lines)`);
     offset = a - 1;
+    end = b;
     lines = all.slice(a - 1, b);
   }
   if (ctx.maxTotalBytes !== undefined) {
@@ -221,7 +243,48 @@ export function resolveInclude(arg: string, fromDir: string, ctx: IncludeContext
     if (ctx.usedBytes > ctx.maxTotalBytes) fail(site, 'INCLUDE_LIMIT', `total expanded include size exceeds ${ctx.maxTotalBytes} bytes`);
   }
   const expanded = expandIncludes(lines, path.dirname(real), ctx, rel, offset, [...stack, key]);
-  return { key, rel, lines: spec.heading || PLAIN_TEXT_EXT.test(rel) ? expanded : fenceCode(rel, expanded) };
+  const span: IncludeSpan = { rel, startLine: offset + 1, endLine: end };
+  if (symbolMode) {
+    const mark = /\.py$/i.test(rel) ? '#' : '//';
+    return { key, rel, lines: fenceCode(rel, [`${mark} ${rel} L${offset + 1}-${end}`, ...expanded]), span };
+  }
+  return { key, rel, lines: spec.heading || PLAIN_TEXT_EXT.test(rel) ? expanded : fenceCode(rel, expanded), span };
+}
+
+/** Extensions whose `#name` selector names a code symbol (via `findCodeSymbols`), not a heading. */
+const SYMBOL_EXT = /\.(?:[mc]?ts|tsx|[mc]?js|jsx|py)$/i;
+const MAX_LISTED_SYMBOLS = 15;
+
+/**
+ * 1-based inclusive `[docStartLine, endLine]` of the symbol `name` (exact, case-sensitive). Contiguous same-name
+ * functions (TS overload signatures + implementation, Python `@overload`s) merge into one span. Fails closed:
+ * missing, ambiguous or unparseable (`incomplete`) input throws instead of guessing a span.
+ */
+function findSymbolSpan(lines: string[], rel: string, name: string, site: Site): [number, number] {
+  const ext = /\.d\.[mc]?ts$/i.exec(rel)?.[0] ?? path.posix.extname(rel);
+  const { symbols, incomplete } = findCodeSymbols(lines.join('\n'), ext);
+  if (incomplete) {
+    fail(site, 'INCLUDE_SYMBOL_INCOMPLETE', `cannot extract "${name}" from ${rel}: unbalanced brackets or an unclosed string/comment; fix the file or use :Lstart-Lend`);
+  }
+  const hits = symbols.flatMap((s, i) => (s.name === name ? [i] : []));
+  if (hits.length === 0) {
+    const names = [...new Set(symbols.map((s) => s.name))];
+    const shown = names.slice(0, MAX_LISTED_SYMBOLS).join(', ') + (names.length > MAX_LISTED_SYMBOLS ? ', ...' : '');
+    fail(site, 'INCLUDE_SYMBOL_MISSING', `symbol "${name}" not found in ${rel}; available: ${shown || '(none)'}`);
+  }
+  const matched = hits.map((i) => symbols[i] as CodeSymbol);
+  const overloads = matched.every((s) => s.kind === 'function') && hits.every((i, k) => k === 0 || i === (hits[k - 1] as number) + 1);
+  if (matched.length > 1 && !overloads) {
+    const where = matched.map((s) => `L${s.startLine} ${s.kind}`).join(', ');
+    fail(site, 'INCLUDE_SYMBOL_AMBIGUOUS', `symbol "${name}" is ambiguous in ${rel}: ${where}`);
+  }
+  const first = matched[0] as CodeSymbol;
+  const start = first.docStartLine;
+  const end = Math.max(...matched.map((s) => s.endLine));
+  if (end < start || matched.some((s) => s.endLine < s.startLine) || start < 1 || end > lines.length) {
+    fail(site, 'INCLUDE_SYMBOL_INCOMPLETE', `symbol "${name}" in ${rel} has no valid line span (L${start}-L${end})`);
+  }
+  return [start, end];
 }
 
 function expandIncludes(lines: string[], fromDir: string, ctx: IncludeContext, file: string, offset: number, stack: string[]): string[] {

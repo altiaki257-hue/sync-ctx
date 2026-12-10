@@ -49,11 +49,11 @@ test('compaction strips HTML comments outside code, keeps inline code and fences
   );
 });
 
-test('compaction never touches table rows', () => {
+test('compaction re-pads GFM tables but keeps every cell (O7 contract; was: rows untouched)', () => {
   const table = '| a  |  b <!-- c --> |   \n|----|------|\n|  1 |  2   |  ';
-  // Q4: comments go even on `|` lines; every other byte of the row (spacing, trailing blanks) stays.
-  const stripped = '| a  |  b  |   \n|----|------|\n|  1 |  2   |  ';
-  assert.equal(compactMarkdown(`before\n\n\n\n${table}\n\n\n\nafter`), `before\n\n${stripped}\n\nafter`);
+  // Q4: comments go even on table rows; O7 then rewrites padding and the delimiter row, cells unchanged.
+  const compacted = '| a | b |\n|-|-|\n| 1 | 2 |';
+  assert.equal(compactMarkdown(`before\n\n\n\n${table}\n\n\n\nafter`), `before\n\n${compacted}\n\nafter`);
 });
 
 test('compaction collapses blank runs, trims trailing space, keeps indentation and hard breaks', () => {
@@ -159,7 +159,8 @@ test('demo fixture: token savings vs sending the master to every agent', (t) => 
     assert.ok(target.content.startsWith('# Project Orion\n\n## Shared rules\n'), target.target);
   }
   const out = outputs(r);
-  assert.ok(out.tester!.includes('| POST   | /jobs           | enqueue a job      |'), 'tester gets api via requires');
+  // O7: compact output re-pads the demo's API table to single spaces.
+  assert.ok(out.tester!.includes('| POST | /jobs | enqueue a job |'), 'tester gets api via requires');
   assert.ok(!out.planner!.includes('## Testing'));
   assert.ok(!out.reviewer!.includes('Write tests first'));
 });

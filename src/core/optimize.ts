@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { BlockRecord, Section, Tokenizer } from './types.js';
-import { CommentTracker, FenceTracker, isTableLine } from './markdown.js';
+import { CommentTracker, FenceTracker, compactGfmTable, findGfmTables } from './markdown.js';
 import { levelsMatch, type HeadingNode, type Membership, type ParsedDoc } from './parser.js';
 
 /**
@@ -106,11 +106,16 @@ const PRE_CLOSE = /<\/pre>/i;
  * Lossless Markdown compaction. Outside fenced code, indented code blocks and `<pre>` blocks: strips HTML
  * comments (a multi-line one only when its `-->` arrives before the next fence), trims trailing whitespace
  * (keeping two-space hard breaks) and collapses blank-line runs. Code and `<pre>` blocks pass through
- * byte-for-byte; lines containing `|` (possible table rows) only lose comments, never spacing.
+ * byte-for-byte. GFM tables (O7) get single-space cell padding and a minimal delimiter row, re-parse-verified by
+ * `compactGfmTable` (falling back to the comment-stripped rows); other lines with `|` are plain prose.
  */
 export function compactMarkdown(text: string): string {
   const src = text.replace(/\r\n?/g, '\n').split('\n');
-  const kept: { s: string; verbatim: boolean }[] = [];
+  const kept: { s: string; verbatim: boolean; table?: number }[] = [];
+  const tableOf = new Map<number, number>();
+  findGfmTables(src).forEach(([a, b], id) => {
+    for (let i = a; i < b; i++) tableOf.set(i, id);
+  });
   const fence = new FenceTracker();
   const comments = new CommentTracker(src);
   let inComment = false;
@@ -149,13 +154,20 @@ export function compactMarkdown(text: string): string {
     inComment = r.open;
     prevBlank = blank;
     if (r.removed && r.text.trim() === '') continue;
-    if (isTableLine(r.text)) {
-      kept.push({ s: r.text, verbatim: true });
+    const table = tableOf.get(i);
+    if (table !== undefined) {
+      kept.push({ s: r.text, verbatim: true, table });
       continue;
     }
     const next = src[i + 1];
     const hardBreak = / {2,}$/.test(r.text) && r.text.trim() !== '' && next !== undefined && next.trim() !== '';
     kept.push({ s: hardBreak ? `${r.text.trimEnd()}  ` : r.text.trimEnd(), verbatim: false });
+  }
+  const rows = new Map<number, (typeof kept)[number][]>();
+  for (const k of kept) if (k.table !== undefined) rows.set(k.table, [...(rows.get(k.table) ?? []), k]);
+  for (const group of rows.values()) {
+    const compacted = compactGfmTable(group.map((k) => k.s));
+    group.forEach((k, j) => (k.s = compacted[j] as string));
   }
   const out: string[] = [];
   let lastBlank = true;
@@ -193,7 +205,7 @@ export interface RenderedTarget {
   blocks: BlockRecord[];
   dedupedBlocks: number;
   /** One entry per deduplicated block (rendered as a pointer line). */
-  deduped: { key: string; line: number }[];
+  deduped: { key: string; line: number; containedIn?: { rel: string; startLine: number; endLine: number; line: number } }[];
   /** Rendered heading lines, in output order. */
   structure: string[];
 }
@@ -205,6 +217,8 @@ export interface RenderedTarget {
  */
 export function renderTarget(doc: ParsedDoc, m: Membership, includeUntagged: boolean, opts: RenderOptions): RenderedTarget {
   const seen = new Map<string, { path: string; section: Section }>();
+  // Raw include spans rendered in full so far, for O12 containment pointers.
+  const spans: { rel: string; startLine: number; endLine: number; line: number; path: string; section: Section }[] = [];
   const blocks: BlockRecord[] = [];
   const deduped: RenderedTarget['deduped'] = [];
   const structure: string[] = [];
@@ -233,12 +247,21 @@ export function renderTarget(doc: ParsedDoc, m: Membership, includeUntagged: boo
       const path = crumbs.map((h) => h.text).join(' > ');
       const dk = dedupKey(text);
       const first = seen.get(dk);
+      const label = (at: { path: string; section: Section }): string => {
+        const where = at.section === 'preamble' && section !== 'preamble' ? 'preamble' : at.path;
+        return where && (where !== path || at.section !== section) ? `, under "${where}"` : '';
+      };
       const dup = first !== undefined && (c.include !== undefined || dk.length >= DEDUP_MIN_CHARS);
+      const span = c.includeSpan && !c.includeSpan.isOutline ? c.includeSpan : undefined;
+      const host = !dup && span ? spans.find((a) => a.rel === span.rel && span.startLine >= a.startLine && span.endLine <= a.endLine) : undefined;
       if (dup) {
-        const where = first.section === 'preamble' && section !== 'preamble' ? 'preamble' : first.path;
-        text = where && (where !== path || first.section !== section) ? `(see identical block under "${where}" above)` : '(see identical block above)';
-      } else if (!first) {
-        seen.set(dk, { path, section });
+        const under = label(first);
+        text = under ? `(see identical block${under.slice(1)} above)` : '(see identical block above)';
+      } else if (host && span) {
+        text = `(see ${span.rel} L${span.startLine}-${span.endLine} above${label(host)})`;
+      } else {
+        if (!first) seen.set(dk, { path, section });
+        if (span) spans.push({ ...span, line: c.line, path, section });
       }
       let kept = 0;
       while (kept < open.length && kept < crumbs.length && (open[kept] as HeadingNode).id === (crumbs[kept] as HeadingNode).id) kept++;
@@ -254,6 +277,7 @@ export function renderTarget(doc: ParsedDoc, m: Membership, includeUntagged: boo
       ordinals.set(path, n + 1);
       const key = `${section === 'preamble' ? 'pre' : 'body'}:${path}#${n}`;
       if (dup) deduped.push({ key, line: c.line });
+      else if (host && span) deduped.push({ key, line: c.line, containedIn: { rel: host.rel, startLine: host.startLine, endLine: host.endLine, line: host.line } });
       blocks.push({ key, hash: sha256(text).slice(0, 16), tokens: opts.tokenizer(text), text, section, line: c.line });
     }
     return { pieces, open };

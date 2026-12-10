@@ -56,9 +56,142 @@ export function slugify(text: string): string {
     .replace(/\s/g, '-');
 }
 
-// Conservative on purpose: any line with a pipe may be a table row, and table rows are never rewritten.
-export function isTableLine(line: string): boolean {
-  return line.includes('|');
+// GFM trims only spaces and tabs around cells; `String.trim` would also eat NBSP and other Unicode spaces.
+const trimCell = (s: string): string => s.replace(/^[ \t]+|[ \t]+$/g, '');
+
+/**
+ * Splits a GFM table row into cells, trimmed of spaces/tabs. Escaped `\|` and pipes inside backtick code
+ * spans never split; one leading and one trailing (unescaped) pipe are optional and dropped.
+ */
+export function splitTableRow(line: string): string[] {
+  const s = trimCell(line);
+  const cells: string[] = [];
+  let cur = '';
+  let i = s.startsWith('|') ? 1 : 0;
+  let backslashes = 0;
+  let endedOnPipe = false;
+  while (i < s.length) {
+    const ch = s[i] as string;
+    endedOnPipe = false;
+    if (ch === '`' && backslashes % 2 === 0) {
+      let run = 1;
+      while (s[i + run] === '`') run++;
+      let close = -1;
+      for (let j = i + run; j < s.length; ) {
+        if (s[j] !== '`') {
+          j++;
+          continue;
+        }
+        let k = j;
+        while (s[k] === '`') k++;
+        if (k - j === run) {
+          close = j;
+          break;
+        }
+        j = k;
+      }
+      const end = close >= 0 ? close + run : i + run;
+      cur += s.slice(i, end);
+      i = end;
+      backslashes = 0;
+      continue;
+    }
+    if (ch === '|' && backslashes % 2 === 0) {
+      cells.push(trimCell(cur));
+      cur = '';
+      endedOnPipe = true;
+    } else cur += ch;
+    backslashes = ch === '\\' ? backslashes + 1 : 0;
+    i++;
+  }
+  if (!endedOnPipe || cur !== '') cells.push(trimCell(cur));
+  return cells;
+}
+
+export type TableAlign = 'none' | 'left' | 'right' | 'center';
+
+export interface GfmTable {
+  alignments: TableAlign[];
+  /** Header row first, then body rows; cells trimmed. */
+  rows: string[][];
+}
+
+const DELIM_CELL = /^:?-+:?$/;
+const DELIM_ROW = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
+const TABLE_INDENT = /^ {0,3}[^ \t]/;
+const BLOCK_START = /^ {0,3}(?:[-*+](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|>)/;
+const PRE_OPEN = /^ {0,3}<pre(?:[\s>]|$)/i;
+const PRE_CLOSE = /<\/pre>/i;
+
+function isDelimiterRow(line: string): boolean {
+  return TABLE_INDENT.test(line) && line.includes('|') && !BLOCK_START.test(line) && DELIM_ROW.test(trimCell(line));
+}
+
+/** Parses table lines (header, delimiter, body rows) into alignments and trimmed cells; null when not a valid GFM table. */
+export function parseGfmTable(lines: readonly string[]): GfmTable | null {
+  if (lines.length < 2 || !isDelimiterRow(lines[1] as string)) return null;
+  const header = splitTableRow(lines[0] as string);
+  const delim = splitTableRow(lines[1] as string);
+  if (header.length !== delim.length || !delim.every((c) => DELIM_CELL.test(c))) return null;
+  const alignments = delim.map((c): TableAlign => {
+    const l = c.startsWith(':');
+    const r = c.endsWith(':');
+    return l && r ? 'center' : l ? 'left' : r ? 'right' : 'none';
+  });
+  return { alignments, rows: [header, ...lines.slice(2).map(splitTableRow)] };
+}
+
+/**
+ * GFM tables as `[start, end)` line ranges: a header row with `|`, then a delimiter row with the same cell count
+ * (both indented < 4 spaces, header not a list item/quote/heading), then rows up to a blank line, fence,
+ * heading, list item, quote or line without `|`. Lines in fences, `<pre>` or HTML comments never take part.
+ */
+export function findGfmTables(lines: readonly string[]): [number, number][] {
+  const fence = new FenceTracker();
+  const comments = new CommentTracker(lines);
+  const usable: boolean[] = [];
+  let inPre = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string;
+    usable[i] = false;
+    if (inPre) inPre = !PRE_CLOSE.test(line);
+    else if (fence.step(line)) continue;
+    else if (comments.step(line, i) || comments.openAt !== null) continue;
+    else if (PRE_OPEN.test(line)) inPre = !PRE_CLOSE.test(line);
+    else usable[i] = true;
+  }
+  const rowLike = (i: number): boolean => {
+    const l = lines[i] as string;
+    return usable[i] === true && TABLE_INDENT.test(l) && l.includes('|') && !BLOCK_START.test(l) && !parseHeading(l);
+  };
+  const out: [number, number][] = [];
+  for (let i = 0; i + 1 < lines.length; i++) {
+    if (!rowLike(i) || !usable[i + 1] || !isDelimiterRow(lines[i + 1] as string)) continue;
+    if (!parseGfmTable([lines[i] as string, lines[i + 1] as string])) continue;
+    let j = i + 2;
+    while (j < lines.length && rowLike(j) && !matchFenceOpen(lines[j] as string)) j++;
+    out.push([i, j]);
+    i = j - 1;
+  }
+  return out;
+}
+
+const ALIGN_MARK: Record<TableAlign, string> = { none: '-', left: ':-', right: '-:', center: ':-:' };
+
+/**
+ * Rewrites a GFM table with single-space cell padding and a minimal delimiter row (`|-|:-:|`), keeping cell text
+ * byte-for-byte. Zero-loss guard: both versions are re-parsed and must give the same alignments and cells, else
+ * the input lines come back unchanged.
+ */
+export function compactGfmTable(lines: readonly string[]): string[] {
+  const before = parseGfmTable(lines);
+  if (!before) return lines.slice();
+  const lead = /^ */.exec(lines[0] as string)?.[0] ?? '';
+  const row = (cells: string[]): string => `${lead}|${cells.map((c) => (c === '' ? ' ' : ` ${c} `)).join('|')}|`;
+  const [header, ...body] = before.rows as [string[], ...string[][]];
+  const out = [row(header), `${lead}|${before.alignments.map((a) => ALIGN_MARK[a]).join('|')}|`, ...body.map(row)];
+  const after = parseGfmTable(out);
+  return after && JSON.stringify(after) === JSON.stringify(before) ? out : lines.slice();
 }
 
 export function stripInlineCode(line: string): string {
@@ -76,7 +209,8 @@ export const DIRECTIVE_LIKE = /<!--\s*@(?:sync|preamble|end)(?![\w-])/;
  * Looser, case-insensitive shape of a directive (`@Sync:`, `@synch:`, `@Preambel:`, `@End -->`). Without it a typo'd
  * directive is a plain HTML comment and its block's content is silently re-routed or dropped.
  */
-export const DIRECTIVE_TYPO = /<!--\s*@\s*(?:(?:sync|synch|preamble|preambel)\s*:|(?:sync|synch|preamble|preambel|end)\s*-->)/i;
+export const DIRECTIVE_TYPO =
+  /<!--\s*@\s*(?:(?:sync|synch|preamble|preambel)\s*:|(?:sync|synch|preamble|preambel)\s+[\w!]|(?:sync|synch|preamble|preambel|end)\s*-->)/i;
 
 /**
  * Tracks multi-line `<!-- ... -->` comments outside fenced code. A comment only counts as open when its `-->`

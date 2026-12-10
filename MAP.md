@@ -7,17 +7,17 @@ plugin can import it directly. Pipeline: frontmatter -> parser (+includes) -> me
 | File | Role |
 |------|------|
 | `src/core/types.ts` | Public types, `SyncCtxError` (code, file, line). |
-| `src/core/markdown.ts` | Fence and multi-line comment trackers, ATX heading parse/shift, slugify, directive-typo shape, table/inline-code helpers. |
+| `src/core/markdown.ts` | Fence and multi-line comment trackers, ATX heading parse/shift, slugify, directive-typo shape, inline-code helpers; GFM tables (O7): `splitTableRow` (escaped pipes, code spans), `parseGfmTable`, `findGfmTables`, `compactGfmTable` (re-parse-verified single-space padding + minimal delimiter). |
 | `src/core/frontmatter.ts` | `splitFrontmatter`, strict YAML-subset parser, schema validation (targets, groups, requires cycles, budgets). |
-| `src/core/includes.ts` | `@include` parsing, root/secret/symlink/size/depth/cycle checks, heading (ambiguity-checked) and line-range slicing, code-fence wrapping of non-Markdown includes. |
+| `src/core/includes.ts` | `@include` parsing, root/secret/symlink/size/depth/cycle checks, heading (ambiguity-checked) and line-range slicing, `path#symbol` for code files via `findCodeSymbols` (O4: overloads merged; fails closed on missing/ambiguous/incomplete), code-fence wrapping of non-Markdown includes; every result carries an `IncludeSpan` (raw lines, O12). |
 | `src/core/outline.ts` | Pure, zero-dep structural outlines for `@include path:outline` (Markdown `- L7-22 Title`; TS/JS ES/CJS exports + `.d.ts` ambient decls; Python defs/classes/decorators/constants) with `L28-114` spans. `findCodeSymbols(text, ext)` returns `CodeSymbol`s (name, kind, start/end/docStart lines, signature) for reuse by `@include path#symbol`. JSX-, regex- and template-aware lexer; flags `incomplete` on unbalanced input. |
 | `src/core/parser.ts` | Body walk: directives, scopes, heading stack, chunks; `parseExpr`; `resolveMembership` (requires fixpoint); `levelsMatch`. |
-| `src/core/optimize.ts` | `estimateTokens`, `compactMarkdown`, `renderTarget` (breadcrumbs, dedup, block records). |
+| `src/core/optimize.ts` | `estimateTokens`, `compactMarkdown` (GFM tables compacted, other `|` lines are prose), `renderTarget` (breadcrumbs, dedup, O12 contained-include pointers, block records). |
 | `src/core/source.ts` | `loadSource`/`parseSource`: root + realpath(.native) confinement, 512 KiB cap, `sourceText` seam (unsaved buffers), `rawSha` (raw bytes) vs `sourceSha` (BOM/LF-normalized), transitive `dependencies`. |
 | `src/core/inspect.ts` | `inspectContext`: every `@sync`/`@preamble` block outside fences (even empty) with depth, parentId and `targets[]` via `resolveMembership`+`levelsMatch`; plus `dependencies`. |
 | `src/core/rewrite.ts` | `rewriteDirective`: pure one-line tag rewrite using parser's `OPEN`; keeps BOM/EOL/indent/spacing, `STALE_DIRECTIVE`/`DIRECTIVE_MISMATCH` guards, tag injection rejected. |
 | `src/core/compiler.ts` | `compileContext` (in-memory), `buildContext` (atomic writes, stale cleanup, manifest last), `renameWithRetry`, `writeFileAtomic` (exported for the plugin). |
-| `src/core/diff.ts` | `diffManifest`: per-target sha, content-anchored block matching (moved/modified/added/removed), heading-skeleton changes, resend/reopen cost. |
+| `src/core/diff.ts` | `diffManifest`: per-target sha, content-anchored block matching (moved/modified/added/removed), heading-skeleton changes, resend/reopen cost. O3: `splitBlockUnits` (exact, `join('')`), `computeUnitEdits` (anchor-unique, <=50% changed, <75% tokens, sha256-verified), `applyUnitEdits`, `unitEditTokens`; `BlockDelta.unitEdits`. |
 | `src/core/index.ts` | Public exports (`sync-ctx` and `sync-ctx/core`; both have `import` + `default` conditions). |
 | `src/cli.ts` | Thin CLI: arg parsing, terse tables/JSON, exit codes. |
 | `llms.txt` | Agent-discovery summary (capabilities, benchmarks, non-goals, commands). |

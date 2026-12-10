@@ -1,6 +1,6 @@
 import { SyncCtxError, type Frontmatter, type Section } from './types.js';
 import { CommentTracker, DIRECTIVE_LIKE, DIRECTIVE_TYPO, FenceTracker, parseHeading, shiftHeadings, stripInlineCode } from './markdown.js';
-import { matchInclude, resolveInclude, type IncludeContext } from './includes.js';
+import { matchInclude, resolveInclude, type IncludeContext, type IncludeSpan } from './includes.js';
 
 export interface Expr {
   pos: string[];
@@ -33,6 +33,8 @@ export interface Chunk {
   line: number;
   /** Include key when the chunk is one expanded `@include`. */
   include?: string;
+  /** Raw lines of the included file this chunk expands (O12 containment dedup). */
+  includeSpan?: IncludeSpan;
 }
 
 export interface IncludeUse {
@@ -239,6 +241,7 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
       const lines = parent && MARKDOWN_EXT.test(r.rel) && !r.key.startsWith('outline:') ? shiftHeadings(r.lines, Math.min(6, parent.level + 1)) : r.lines;
       const c = newChunk(lineNo);
       c.include = r.key;
+      c.includeSpan = r.span;
       c.lines.push(...lines);
       includes.push({ directive: line, lines });
       cur = null;
