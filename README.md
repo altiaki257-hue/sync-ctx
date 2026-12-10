@@ -5,7 +5,7 @@
 [![Node 24+](https://img.shields.io/badge/node-24%2B-brightgreen.svg)](package.json)
 [![Zero runtime deps](https://img.shields.io/badge/runtime%20deps-0-brightgreen.svg)](package.json)
 
-**Stop burning tokens on subagents:** compile one tagged spec into cache-aligned subagent briefs, with 63–95% fewer tokens in [our benchmarks](#agent-first-evaluation) (sliced briefs, outlines, update deltas) and zero runtime deps.
+**Stop burning tokens on subagents:** compile one tagged spec into cache-aligned subagent briefs (prompt-cache eligible once the shared prefix clears the model minimum), with 63–95% fewer tokens in [our benchmarks](#agent-first-evaluation) (sliced briefs, outlines, library/plugin update deltas) and zero runtime deps.
 
 You write one `team.ctx.md`:
 

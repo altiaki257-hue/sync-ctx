@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/altiaki257-hue/sync-ctx.git"
+    "url": "git+https://github.com/altiaki257-hue/sync-ctx.git"
   },
   "homepage": "https://github.com/altiaki257-hue/sync-ctx#readme",
   "bugs": {
@@ -50,7 +50,7 @@
     }
   },
   "bin": {
-    "sync-ctx": "./dist/cli.js"
+    "sync-ctx": "dist/cli.js"
   },
   "files": [
     "dist",

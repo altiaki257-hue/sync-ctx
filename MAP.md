@@ -25,6 +25,7 @@ plugin can import it directly. Pipeline: frontmatter -> parser (+includes) -> me
 | `llms-full.txt` | Single-fetch complete reference for agents (frontmatter, includes, CLI, library API, plugin, security, figures); update with behaviour changes. |
 | `CHANGELOG.md`, `CONTRIBUTING.md` | Release notes; dev setup, invariants and PR rules. |
 | `examples/` | `multi-agent-team/`: runnable 4-target source with its included API document; passes `check --strict`. |
+| `docs/demo.tape` | charmbracelet/vhs script for the stats -> edit -> diff demo (renders `docs/demo.gif`; not in the npm package). |
 | `test/*.test.ts` | `node:test` suites; compiled to `dist-test/` by `tsconfig.test.json`. `test/fixtures/demo` is the README demo. |
 
 Key invariants:
