@@ -27,7 +27,8 @@
 
 ## Install
 - Paseo plugin: `paseo plugin add github:altiaki257-hue/sync-ctx:plugin`
-- CLI: `npm install -g github:altiaki257-hue/sync-ctx` or `npx github:altiaki257-hue/sync-ctx stats <file>`
+- CLI: `npm install -g sync-ctx` or `npx sync-ctx stats <file>`
+- Unreleased `main`: `npm install -g github:altiaki257-hue/sync-ctx` (npm 12+: add `--allow-git=all`)
 
 ## Commands
 - `sync-ctx build team.ctx.md` writes `_ctx/<target>.md` + `manifest.json`

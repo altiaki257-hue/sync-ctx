@@ -65,12 +65,13 @@ Run `npm ci && npm test` before reporting.
 Needs Node 24+. Save the source above as `team.ctx.md`, then:
 
 ```text
-npm install -g github:altiaki257-hue/sync-ctx
-sync-ctx build team.ctx.md
-sync-ctx stats team.ctx.md
+npx sync-ctx build team.ctx.md
+npx sync-ctx stats team.ctx.md
 ```
 
-npm 12+ blocks git dependencies by default (`EALLOWGIT`); add `--allow-git=all` to the install command. A plain `npx sync-ctx` is coming once the package is on npm; it does not work yet.
+Or install the CLI once with `npm install -g sync-ctx` and drop the `npx`.
+
+For unreleased `main`, install from GitHub with `npm install -g github:altiaki257-hue/sync-ctx`; npm 12+ blocks git dependencies by default (`EALLOWGIT`), so add `--allow-git=all`.
 
 ## Works with any agent workflow
 
@@ -231,11 +232,11 @@ One-command install:
 
 ```text
 paseo plugin add github:altiaki257-hue/sync-ctx:plugin
-npm install -g github:altiaki257-hue/sync-ctx          # CLI
-npx github:altiaki257-hue/sync-ctx stats <file>        # CLI without installing
+npm install -g sync-ctx          # CLI
+npx sync-ctx stats <file>        # CLI without installing
 ```
 
-npm 12+ blocks git dependencies by default (`EALLOWGIT`); add `--allow-git=all` to the npm/npx commands above.
+For unreleased `main`, the CLI also installs from `github:altiaki257-hue/sync-ctx`; npm 12+ blocks git dependencies by default (`EALLOWGIT`), so add `--allow-git=all`.
 
 Local clone setup (contributors):
 

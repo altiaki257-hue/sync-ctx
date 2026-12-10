@@ -5,9 +5,9 @@
 Short summary: llms.txt. Repository: https://github.com/altiaki257-hue/sync-ctx
 
 ## Install
-- CLI: `npm install -g github:altiaki257-hue/sync-ctx`, or `npx github:altiaki257-hue/sync-ctx stats <file>`
+- CLI: `npm install -g sync-ctx`, or `npx sync-ctx stats <file>`
 - Paseo plugin: `paseo plugin add github:altiaki257-hue/sync-ctx:plugin`
-- npm 12+ blocks git dependencies by default (`EALLOWGIT`): add `--allow-git=all`.
+- Unreleased `main`: `npm install -g github:altiaki257-hue/sync-ctx`; npm 12+ blocks git dependencies by default (`EALLOWGIT`): add `--allow-git=all`.
 
 ## Frontmatter
 The file must start with `---`. It is a strict YAML subset: block maps and lists, one-line flow lists and maps, `#` comments, no tabs, no nesting inside flow collections. Unknown keys fail.
