@@ -23,7 +23,14 @@
     "markdown",
     "paseo",
     "cli",
-    "typescript"
+    "typescript",
+    "context-engineering",
+    "llm",
+    "claude-code",
+    "codex",
+    "agent-orchestration",
+    "llms-txt",
+    "zero-dependencies"
   ],
   "files": [
     "paseo-plugin.json",

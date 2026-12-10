@@ -22,6 +22,9 @@ plugin can import it directly. Pipeline: frontmatter -> parser (+includes) -> me
 | `src/core/index.ts` | Public exports (`sync-ctx` and `sync-ctx/core`; both have `import` + `default` conditions). |
 | `src/cli.ts` | Thin CLI: `build`/`check`/`diff`/`stats [--blocks] [--cache]`/`audit [--json]`, terse tables/JSON, exit codes; `diff` prints `[preamble changed — shared cache prefix invalidated]`. |
 | `llms.txt` | Agent-discovery summary (capabilities, benchmarks, non-goals, commands). |
+| `llms-full.txt` | Single-fetch complete reference for agents (frontmatter, includes, CLI, library API, plugin, security, figures); update with behaviour changes. |
+| `CHANGELOG.md`, `CONTRIBUTING.md` | Release notes; dev setup, invariants and PR rules. |
+| `examples/` | `multi-agent-team/`: runnable 4-target source with its included API document; passes `check --strict`. |
 | `test/*.test.ts` | `node:test` suites; compiled to `dist-test/` by `tsconfig.test.json`. `test/fixtures/demo` is the README demo. |
 
 Key invariants:

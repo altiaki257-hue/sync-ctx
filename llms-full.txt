@@ -1,0 +1,165 @@
+# sync-ctx 0.3.0: complete reference
+
+> One tagged Markdown source (`*.ctx.md`) compiles into deterministic per-subagent context files (`_ctx/<target>.md`), a manifest and update deltas. Zero runtime dependencies, Node 24+, MIT. Optional Paseo plugin in `plugin/`.
+
+Short summary: llms.txt. Repository: https://github.com/altiaki257-hue/sync-ctx
+
+## Install
+- CLI: `npm install -g github:altiaki257-hue/sync-ctx`, or `npx github:altiaki257-hue/sync-ctx stats <file>`
+- Paseo plugin: `paseo plugin add github:altiaki257-hue/sync-ctx:plugin`
+- npm 12+ blocks git dependencies by default (`EALLOWGIT`): add `--allow-git=all`.
+
+## Frontmatter
+The file must start with `---`. It is a strict YAML subset: block maps and lists, one-line flow lists and maps, `#` comments, no tabs, no nesting inside flow collections. Unknown keys fail.
+
+| Key | Value | Default | Meaning |
+|---|---|---|---|
+| `targets` | list of ids | required | One output file per id. Ids match `[a-z0-9][a-z0-9_-]*`; `all` is reserved. |
+| `groups` | map name -> list of targets | none | A tag that stands for several targets. Must not be empty or reuse a target name. |
+| `requires` | map tag -> list of tags | none | A target that matches a block through tag `x` also gets blocks tagged `requires.x` (transitive; cycles fail). Matching only through `all` or negation does not trigger it. |
+| `untagged` | `omit`, `all`, `error` | `omit` | What happens to content outside every block. |
+| `compact` | `true`, `false` | `true` | Lossless compaction. |
+| `header` | `true`, `false` | `true` | One-line generated header. |
+| `budgets` | map `default` or target -> N or `{ soft, hard }` | none | Token budgets. A bare number is soft (warning); `hard` fails the build. |
+| `cache` | `{ model, minTokens, basePrefixTokens }` | 1024, base 0 | Threshold used for `cacheEligible`. |
+
+`cache.minTokens` overrides `cache.model`. `cache.basePrefixTokens` counts stable content (system prompt, tools) that precedes the file in the cached prefix.
+
+### cache.model presets (minimum cacheable prefix, tokens)
+
+| Model keys | Tokens |
+|---|---|
+| `opus-5.5`, `sonnet-5.5`, `haiku-5.5`, `opus-5`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-opus-5` | 512 |
+| `opus-4.8`, `sonnet-4.6`, `sonnet-5`, `default` | 1024 |
+| `opus-4.7` | 2048 |
+| `opus-4.6`, `haiku-4.5` | 4096 |
+
+Unknown model keys fail.
+
+## Directives
+Each directive sits alone on its line. Text inside ``` or ~~~ fences is literal.
+
+```markdown
+<!-- @preamble: all -->        shared prefix, emitted first
+<!-- @sync: a, group, !b -->   block for the listed targets or groups; `!x` excludes; `all` matches everyone
+<!-- @end -->                  closes the innermost block
+```
+
+- Nested `@sync` blocks intersect with their parents.
+- `@preamble` cannot be nested, and `@sync` cannot sit inside it.
+- Unknown tags, malformed directives, unclosed blocks or fences and stray `@end` fail with `file:line`.
+- Ancestor headings are kept as breadcrumbs; headings with no included content are dropped.
+
+## @include
+`@include <path> [selector]`, alone on a line, path relative to the including file.
+
+| Form | Result |
+|---|---|
+| `@include docs/api.md` | Whole file. Non-Markdown, non-text files are wrapped in a code fence. |
+| `@include docs/api.md#Endpoints` | Heading subtree, matched by text or slug. Ambiguous or missing headings fail. |
+| `@include src/a.ts#parse` | One TS/JS/Python symbol with its doc comment, fenced, with a `path Lx-y` comment line. The span is byte-exact (newlines normalized to LF) and not scanned for directives. Missing or ambiguous names fail; overloads merge. |
+| `@include src/a.ts:L10-L40` | Line range. `audit` reports drift against the last build. |
+| `@include src/a.ts:outline` | Structural outline with line numbers: `.md`/`.mdx` headings, TS/JS exports, `.py` defs and classes. |
+
+`:outline` cannot be combined with `#` or a line range. Included Markdown may include further files; sync directives are not allowed inside included files.
+
+## Output
+- `_ctx/<target>.md`: preamble, then `<!-- sync-ctx <target> <12hex> <source> -->`, then the body. Targets that share a preamble share a byte-identical prefix.
+- `_ctx/manifest.json`: per-target hashes, token counts, block keys and heading structure, stats, and `:Lx-Ly` ranges when used. It never stores block text. No timestamps: rebuilding unchanged input is byte-identical.
+- Block key: `<pre|body>:<heading path>#<ordinal>`.
+- Compaction strips HTML comments, trailing spaces and extra blank lines outside fences, and pads GFM table cells to single spaces (re-parsed to verify). Fenced code is untouched.
+- A block of 80+ characters repeated within a target, or already contained in an earlier `@include` slice, is emitted once; later copies become a short pointer.
+
+## CLI
+```text
+sync-ctx build <file>   write _ctx/<target>.md + manifest.json
+sync-ctx check <file>   validate; report outputs fresh, stale or missing
+sync-ctx diff  <file>   block deltas against _ctx/manifest.json
+sync-ctx stats <file>   tokens, shared cache prefix, dedup, budgets
+sync-ctx audit <file>   read-only authoring report
+```
+
+| Flag | Effect |
+|---|---|
+| `--out <dir>` | Output directory (default `<dir-of-file>/_ctx`) |
+| `--root <dir>` | Include and security root (default `<dir-of-file>`) |
+| `--json` | Compact JSON on stdout |
+| `--no-compact`, `--no-header` | Override frontmatter |
+| `--strict` | Warnings fail (soft budget, empty target, dedup, inactive `requires`, dead block, omitted untagged lines) |
+| `--relax-budgets` | Hard budget overruns only warn |
+| `--fail-stale` | `check`: exit 3 when outputs are missing or stale |
+| `--blocks` | `stats`: per-block and per-`@include` token tables |
+| `--cache` | `stats`: preamble prefix tree, move suggestions, threshold advisor |
+| `-h`, `--help` | Usage |
+
+Exit codes: `0` ok, `1` compile or IO error (stderr `error: file:line: ...`), `2` usage, `3` stale outputs (`check --fail-stale`).
+
+`audit` findings: `WHOLE_FILE_HOTSPOT`, `DUPLICATE_CROSS_TARGET`, `UNUSED_GROUP`, `NOOP_EXCLUSION`, `DEAD_BLOCK`, `EMPTY_HEADING`, `LINE_RANGE_DRIFT`. `audit` exits 0 with findings; non-zero only when the source cannot compile or the usage is wrong.
+
+CI drift gate: commit `_ctx/`, then run `sync-ctx check team.ctx.md --strict --fail-stale`. If `_ctx/` is not committed, a fresh checkout always reports `missing` (exit 3).
+
+## Library (`import ... from 'sync-ctx/core'`)
+```ts
+compileContext(sourcePath: string, options?: CompileOptions): CompileResult   // in memory, writes nothing
+buildContext(sourcePath: string, options?: BuildOptions): BuildResult         // atomic writes; .diff is the delta vs the previous manifest
+inspectContext(sourcePath: string, options?: CompileOptions): InspectResult   // every block with targets and tokens
+auditContext(sourcePath: string, options?: AuditOptions): AuditResult
+createManifest(result: CompileResult): Manifest
+readManifest(outDir: string): Manifest | null
+diffManifest(prev: Manifest | null, next: CompileResult, tokenizer?: Tokenizer, options?: { historyTokens?: number }): DiffResult
+computeUnitEdits(oldText: string, newText: string, tokenizer?: Tokenizer, minBlockTokens?: number): UnitEdit[] | undefined
+applyUnitEdits(oldText: string, edits: readonly UnitEdit[]): string | null
+rewriteDirective(rawText: string, edit: { line: number; expectRaw: string; pos: string[]; neg: string[] }): string
+findCodeSymbols(text: string, ext: string): CodeSymbols
+estimateTokens(text: string): number
+resolveCacheMinTokens(model?: string): number
+```
+
+`CompileOptions`: `root`, `compact`, `header`, `strict`, `relaxBudgets`, `budgetTargets`, `tokenizer`, `cacheMinTokens`, `cache`, `maxTotalExpandedBytes`, `sourceText`. `BuildOptions` and `AuditOptions` add `outDir`.
+
+`CompileResult.targets[]`: `target`, `file`, `content`, `sha`, `tokens`, `blocks`, `sharedPrefixTokens`, `cachePrefixRatio`, `cacheEligible`, `prefixBytes`, `preambleSha`, `dedupedBlocks`, `budget`, `structure`, `structureSha`. Errors are `SyncCtxError` (`code`, `file`, `line`).
+
+Token counts are a deterministic heuristic; pass `tokenizer` for exact counts.
+
+## Update deltas
+`diffManifest` reports added, modified, removed and moved blocks plus heading changes per target.
+
+Unit-level edits (only the changed paragraph, list item, fence or table) need the old block text, which `manifest.json` does not store. So `sync-ctx diff` and `BuildResult.diff` send whole changed blocks. Unit edits come from the Paseo plugin's Send delta / Copy delta, or from a baseline you keep in memory:
+
+```ts
+const before = compileContext(file);
+const baseline = createManifest(before);
+for (const t of before.targets) baseline.targets[t.target]!.blocks = t.blocks; // keeps block text
+// ...the source changes...
+const delta = diffManifest(baseline, compileContext(file));
+```
+
+Edits are used only when the block is at least 150 tokens, at most half of its units changed, the edits are under 75% of the block's tokens, anchors are unique, and applying them reproduces the new block (sha256). Otherwise the whole block is sent.
+
+## Paseo plugin
+Requires Paseo 0.20.2+; tested on Windows only. See plugin/OVERVIEW.md.
+- Selection: `sync-ctx.slice` = `<source>#<target>` in agent metadata (wins) or labels. An agent with no selection gets no slice (one left over from an earlier open is removed).
+- Hooks: `agent.open.before` (reads only; appends the compiled slice to the system prompt, or a notice of at most 200 characters naming why it could not), `workspace.archive.after` (closes watchers).
+- RPCs: `sync-ctx.list`, `sync-ctx.inspect`, `sync-ctx.toggle-block-tag`, `sync-ctx.build`, `sync-ctx.agent-status`, `sync-ctx.send-delta`. Subscription: `sync-ctx.watch`.
+- `sync-ctx.send-delta` takes `expectedCurrentSha`, queues behind the running turn and sends nothing if the source changed again.
+- UI: Context Slicer panel, `/sync-ctx`, slice picker, composer pill, settings.
+- Settings: `autoInject` (default true), `maxInjectBytes` (default 128 KiB, 4 KiB to 512 KiB).
+
+## Security boundaries
+- Source and includes are confined to the root: no absolute, UNC, `..`-escaping or symlink-escaping paths, no NTFS alternate data streams; 8.3 short names are resolved first.
+- Never included: `.env*`, `*.key`, `*.pem`, `*.p12`, `settings.local.json`, `credentials*`, `.git/**`.
+- Caps: 512 KiB per file, 2 MiB cumulative expansion, include depth 8, no cycles.
+- Compile errors write nothing. The core has no network access. Details and private reporting: SECURITY.md.
+
+## Measured on 0.3.0 (estimated tokens)
+| Case | Tokens | Saving |
+|---|---|---|
+| 4-agent demo `test/fixtures/demo/team.ctx.md`: whole source to each agent vs slices | 3,092 -> 1,137 | 63.2% |
+| `src/core/compiler.ts:outline` vs whole-file include | 3,979 -> 320 | 92.0% |
+| `src/core/compiler.ts#buildContext` vs whole-file include | 3,979 -> 506 | 87.3% |
+| One-bullet edit in a 913-token block: unit edit vs whole block (library baseline) | 913 -> 42 | 95.4% |
+
+`npm test` prints the demo, outline and delta rows. The symbol row is `sync-ctx stats --no-header` on a source that holds only that include. The `compiler.ts` rows move when that file changes.
+
+## Example
+examples/multi-agent-team/team.ctx.md (preamble, groups, `requires`, `cache`, `#Heading` and `:outline` includes).

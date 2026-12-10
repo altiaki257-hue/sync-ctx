@@ -22,7 +22,14 @@
     "paseo",
     "paseo-plugin",
     "cli",
-    "typescript"
+    "typescript",
+    "context-engineering",
+    "llm",
+    "claude-code",
+    "codex",
+    "agent-orchestration",
+    "llms-txt",
+    "zero-dependencies"
   ],
   "type": "module",
   "engines": {
@@ -51,6 +58,8 @@
     "README.md",
     "MAP.md",
     "llms.txt",
+    "llms-full.txt",
+    "CHANGELOG.md",
     "SECURITY.md"
   ],
   "scripts": {

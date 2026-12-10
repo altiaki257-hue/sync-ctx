@@ -1,16 +1,23 @@
 # sync-ctx
 
+[![CI](https://github.com/altiaki257-hue/sync-ctx/actions/workflows/ci.yml/badge.svg)](https://github.com/altiaki257-hue/sync-ctx/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node 24+](https://img.shields.io/badge/node-24%2B-brightgreen.svg)](package.json)
+[![Zero runtime deps](https://img.shields.io/badge/runtime%20deps-0-brightgreen.svg)](package.json)
+
 Compile one tagged Markdown source (`*.ctx.md`) into per-subagent context files
 (`_ctx/<target>.md`), a manifest, and block-level update deltas. Zero runtime
 dependencies; Node 24+.
 
 ## Agent-first evaluation
 
-**What it does:** one tagged `.ctx.md` -> deterministic per-subagent slices (`_ctx/<target>.md`); a byte-identical shared `@preamble` for prompt-cache prefix hits with model-aware thresholds; `@include path:outline` (MD/TS/JS/Py) and `@include path#symbol`; verified unit-level update deltas (CLI + optional thin Paseo plugin with auto-injection and a 1-tap queued `Send delta`); a read-only `audit` for token hotspots.
+**What it does:** one tagged `.ctx.md` -> deterministic per-subagent slices (`_ctx/<target>.md`); a byte-identical shared `@preamble` for prompt-cache prefix hits with model-aware thresholds; `@include path:outline` (MD/TS/JS/Py) and `@include path#symbol`; block-level update deltas (`sync-ctx diff`), narrowed to sha256-verified unit edits in the library and the optional thin Paseo plugin (auto-injection and a 1-tap queued `Send delta`); a read-only `audit` for token hotspots.
 
-**Measured (reproducible via `npm test`):**
+**Measured on 0.3.0** (estimated tokens; `npm test` prints the demo, outline and delta figures):
 - 4-agent demo brief (`test/fixtures/demo/team.ctx.md`): **63.2% fewer input tokens** (3,092 -> 1,137 tok).
 - Structural outline (`@include src/core/compiler.ts:outline`): **92.0% fewer tokens** (3,979 -> 320 tok).
+- Exact symbol slice (`@include src/core/compiler.ts#buildContext`): **87.3% fewer tokens** (3,979 -> 506 tok, byte-exact verbatim leaf; `stats --no-header`).
+- Mid-flight 1-bullet edit in a 913-tok block (`Send delta`, or `diffManifest` with a baseline that keeps block text): **95.4% fewer delta tokens** (913 -> 42 tok, sha256-verified unit edits). `sync-ctx diff` resends the whole changed block.
 - Overhead: 0 runtime npm dependencies in `sync-ctx/core`; 0 idle tokens and 0 MCP tool schemas added to Paseo agents (unselected agents are untouched).
 - Safety/tests: 260 passing automated tests (191 core/CLI + 69 plugin); CI on Ubuntu + Windows (Node 24); fail-closed path/ADS/8.3/symlink/secret/size boundaries ([SECURITY.md](SECURITY.md)).
 
@@ -18,7 +25,22 @@ dependencies; Node 24+.
 
 **Skip if:** you only run single isolated agents, or you want project-wide RAG/memory/chat-history recovery (use `Contextualise`, `Memorise`, or `Context Mode`; sync-ctx composes alongside them and does not duplicate them).
 
-Docs: [llms.txt](llms.txt) | [MAP.md](MAP.md) | [SECURITY.md](SECURITY.md) | [plugin/OVERVIEW.md](plugin/OVERVIEW.md)
+Docs: [llms.txt](llms.txt) | [llms-full.txt](llms-full.txt) | [examples/multi-agent-team/](examples/multi-agent-team/) | [CHANGELOG.md](CHANGELOG.md) | [CONTRIBUTING.md](CONTRIBUTING.md) | [MAP.md](MAP.md) | [SECURITY.md](SECURITY.md) | [plugin/OVERVIEW.md](plugin/OVERVIEW.md)
+
+## How sync-ctx compares
+
+| | Manual copy-paste | Full-doc broadcast | RAG/memory plugins | `sync-ctx` |
+|---|---|---|---|---|
+| Token cost | Depends on how carefully you trim | Every agent pays for the whole document | Depends on what is retrieved | Each agent gets only its tagged blocks |
+| Cache prefix sharing | Breaks when hand-written openings differ | Shared if the document comes first | Varies with the retrieved text | Byte-identical `@preamble` first |
+| Mid-flight updates | Rewrite and resend by hand | Resend the document | Picked up on a later retrieval | Changed blocks, or verified unit edits (plugin/library) |
+| Zero-loss determinism | Can drop or drift | Complete, no slicing | Selection is by relevance, so a rule can be missed | Explicit tags, byte-identical rebuilds, fenced code untouched |
+
+## Works with any agent workflow
+
+- **Paseo:** pick a slice and it is added to the agent's system prompt when the agent opens; edit tags in the Context Slicer panel; push changes with a 1-tap `Send delta`. See [Paseo plugin](#paseo-plugin).
+- **Claude Code, Codex, Cursor, custom orchestrators:** run `sync-ctx build team.ctx.md` and hand each agent `_ctx/<target>.md`, or import `sync-ctx/core` and compile in memory.
+- **CI drift gate:** commit `_ctx/` and run `sync-ctx check team.ctx.md --strict --fail-stale`; exit code 3 means the outputs are missing or stale.
 
 ## Source syntax
 
@@ -79,7 +101,9 @@ UNC, `..`-escaping or symlink-escaping paths; no `.env*`, `*.key`, `*.pem`, `*.p
   (re-parsed to verify the table is unchanged); fenced code is left byte-for-byte.
 - Changed blocks in a delta are sent as unit-level edits (paragraphs, list items, code
   fences) only when applying them to the old block is sha256-verified to reproduce the
-  new block and they are clearly smaller; otherwise the whole block is sent.
+  new block and they are clearly smaller; otherwise the whole block is sent. This needs
+  the old block text, which `manifest.json` does not store: it applies to the Paseo plugin
+  and to `diffManifest` with a text-carrying baseline, not to `sync-ctx diff`.
 
 ## CLI
 

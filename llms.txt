@@ -9,12 +9,14 @@
 - Lossless compaction (incl. re-parse-verified GFM table padding), per-target dedup with short pointers for repeated or already-included blocks, soft/hard token budgets.
 - Frontmatter `cache: { model, minTokens, basePrefixTokens }` sets the cacheable-prefix threshold (e.g. `opus-5.5` = 512; default 1024).
 - Compact header `<!-- sync-ctx <target> <12hex> <src> -->` after the preamble.
-- Deterministic output: rebuilding unchanged input is byte-identical; manifest holds hashes only.
-- Block deltas (`sync-ctx diff`) with sha256-verified unit-level edits, so mid-flight updates send only what changed.
+- Deterministic output: rebuilding unchanged input is byte-identical; the manifest holds hashes, heading structure and optional `:Lx-Ly` ranges, never full prose.
+- Block deltas (`sync-ctx diff`), so mid-flight updates send only changed blocks; the Paseo plugin and the library (baseline with block text) narrow them to sha256-verified unit-level edits.
 
-## Measured (reproducible with `npm test`)
+## Measured on 0.3.0 (estimated tokens)
 - 4-agent demo (`test/fixtures/demo/team.ctx.md`): 3,092 -> 1,137 tokens (-63.2%).
 - `@include src/core/compiler.ts:outline`: 3,979 -> 320 tokens (-92.0%).
+- `@include src/core/compiler.ts#buildContext`: 3,979 -> 506 tokens (-87.3%).
+- One-bullet edit in a 913-token block, as a unit edit: 913 -> 42 tokens (-95.4%).
 - 0 runtime npm deps in `sync-ctx/core`; 0 idle tokens and 0 MCP tool schemas added to Paseo agents.
 - 260 passing tests (191 core/CLI + 69 plugin); CI on Ubuntu and Windows, Node 24.
 
@@ -45,6 +47,9 @@
 MIT
 
 ## Files
+- [llms-full.txt](llms-full.txt): complete reference in one fetch (frontmatter, includes, CLI, API, plugin, security)
+- [examples/multi-agent-team/team.ctx.md](examples/multi-agent-team/team.ctx.md): runnable 4-agent source
+- [CHANGELOG.md](CHANGELOG.md): release notes
 - [README.md](README.md): syntax, CLI, evaluation guide
 - [MAP.md](MAP.md): module map and invariants
 - [SECURITY.md](SECURITY.md): threat model and boundaries

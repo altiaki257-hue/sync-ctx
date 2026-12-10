@@ -1,0 +1,34 @@
+# Changelog
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.3.0] - 2026-12-10
+
+### Added
+- `@include path#symbol` for one TS/JS/Python symbol.
+- Verified unit-level deltas: Send delta, Copy delta and library baselines carry only the changed
+  paragraphs, list items or fences when that rebuilds the new block exactly.
+- Frontmatter `cache` with model presets and `basePrefixTokens`; `prefixBytes` per target.
+- `sync-ctx audit`, `stats --blocks` and `stats --cache`.
+- `check --fail-stale` (exit code 3).
+- GFM table compaction, re-parsed to verify the table is unchanged.
+- Pointers for blocks already contained in an earlier `@include` slice.
+- Paseo plugin: per-block token badges, hotspot and compile warnings.
+
+### Changed
+- Paseo plugin: the open hook says why a selected slice was not injected, and removes stale slices.
+- Fenced code includes are verbatim leaves.
+
+### Fixed
+- Zero-loss hardening of comment handling, includes, per-target rendering, heading re-emission,
+  outlines, delta framing and output freshness checks.
+
+## [0.2.0] - 2026-12-10
+
+Initial public release.
+
+### Added
+- Core library and CLI (`build`, `check`, `diff`, `stats`): tagged sources, groups, `requires`,
+  `@include` (whole file, heading, line range, `:outline`), budgets, manifest and block deltas.
+- Paseo plugin: Context Slicer panel, slice picker, composer pill, auto-injection and Send delta.
+- MIT license and security policy.
