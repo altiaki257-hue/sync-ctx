@@ -77,7 +77,7 @@ test("formatDeltaText: supersede line, heading/moved/previous/removed framing, a
   );
 });
 
-test("heading-only delta: stale with headingChanges and no block changes, sent (not EMPTY_DELTA), Copy equals Send", async () => {
+test("heading-only delta: stale with headingChanges and counted as a change, sent (not EMPTY_DELTA), Copy equals Send", async () => {
   const f = makeWorkspace(HEADING);
   const svc = new SyncCtxService();
   try {
@@ -86,7 +86,8 @@ test("heading-only delta: stale with headingChanges and no block changes, sent (
     const st = await svc.agentStatus(f.resolver, { workspaceId: "ws1", agentId: "ag1", detail: true });
     assert.equal(st.status, "stale");
     assert.deepEqual(st.blocks?.headingChanges, [{ kind: "level", before: "## API", after: "### API" }]);
-    assert.equal(st.changedBlocks, 0);
+    // The single heading change counts, so the pill never reads "0 blocks" for a stale slice.
+    assert.equal(st.changedBlocks, 1);
     const rec = recorder();
     const out = await svc.sendDelta(f.resolver, { workspaceId: "ws1", agentId: "ag1", expectedCurrentSha: st.currentSha! }, rec.env);
     assert.equal(out.status, "sent");

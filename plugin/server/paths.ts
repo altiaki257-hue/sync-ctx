@@ -17,6 +17,9 @@ export function isInside(root: string, candidate: string): boolean {
 
 export const toPosix = (p: string): string => p.split(path.sep).join("/");
 
+/** The core reports an out-of-root source by its absolute path, which must not reach an agent or an RPC client. */
+export const safeRelFile = (file: string | undefined, fallback: string): string => (!file || path.isAbsolute(file) ? fallback : file);
+
 /**
  * Shape check for a root-relative POSIX source. This is only the cheap first gate: the discovery allowlist decides.
  * A colon is rejected anywhere (drive prefixes and NTFS alternate data streams); trailing dot/space segments are

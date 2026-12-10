@@ -10,7 +10,7 @@ import { discoverSourcesWithMeta } from "./discovery";
 import { PluginRpcError, errnoCode, fsFailure } from "./errors";
 import { inspectText, sha12 } from "./inspectView";
 import { KeyedMutex } from "./mutex";
-import { foldKey, isInside, realpath, toPosix } from "./paths";
+import { foldKey, isInside, realpath, safeRelFile, toPosix } from "./paths";
 import { toggleBlockTag, type ToggleSeams } from "./rewriteTx";
 import { readSnapshotTyped, resolveSource } from "./sources";
 import { WatcherHub, type WatchEvent } from "./watcher";
@@ -209,7 +209,7 @@ export class SyncCtxService {
       compiled = compileContext(resolveSource(root, entry.source).abs, { root, budgetTargets: [entry.target] });
     } catch (err) {
       if (errnoCode(err) === "EBUSY" || errnoCode(err) === "EPERM") return { status: "busy", ...base };
-      const notice = err instanceof SyncCtxError ? `[sync-ctx] error (${err.code}): ${err.file ?? entry.source}${err.line ? `:${err.line}` : ""}` : `[sync-ctx] source unavailable: ${entry.source}`;
+      const notice = err instanceof SyncCtxError ? `[sync-ctx] error (${err.code}): ${safeRelFile(err.file, entry.source)}${err.line ? `:${err.line}` : ""}` : `[sync-ctx] source unavailable: ${entry.source}`;
       return { status: "error", ...held, notice: notice.slice(0, 200) };
     }
     const current = compiled.targets.find((t) => t.target === entry.target);
@@ -231,7 +231,7 @@ export class SyncCtxService {
       ...(delta
         ? {
             deltaTokens: Math.min(delta.deltaTokens, delta.fullTokens),
-            changedBlocks: delta.added.length + delta.modified.length + delta.removed.length + delta.moved.length,
+            changedBlocks: changeCount(delta),
             reopenRecommended: entry.supersededTokens + delta.deltaTokens > current.tokens,
             blocks: {
               added: delta.added.map((b) => changedBlock(b, input.detail)),
@@ -260,7 +260,7 @@ export class SyncCtxService {
       try {
         compiled = compileContext(resolveSource(root, entry.source).abs, { root, budgetTargets: [entry.target] });
       } catch (err) {
-        if (err instanceof SyncCtxError) throw new PluginRpcError("COMPILE_ERROR", err.message, err.code);
+        if (err instanceof SyncCtxError) throw new PluginRpcError("COMPILE_ERROR", `${safeRelFile(err.file, entry.source)}${err.line ? `:${err.line}` : ""}`, err.code);
         throw fsFailure(err, entry.source);
       }
       const current = compiled.targets.find((t) => t.target === entry.target);
@@ -301,7 +301,7 @@ export class SyncCtxService {
         { sha: current.sha, tokens: current.tokens, manifest: targetManifest(compiled, entry.target), warnings: sliceWarnings(compiled, entry.target) },
         delta.deltaTokens,
       );
-      return { status: "sent" as const, sentTokens: Math.min(delta.deltaTokens, delta.fullTokens), newSha: sha12(current.sha) };
+      return { status: "sent" as const, sentTokens: delta.deltaTokens, newSha: sha12(current.sha) };
     });
   }
 

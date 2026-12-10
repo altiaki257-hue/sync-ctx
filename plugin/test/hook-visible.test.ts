@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import fs, { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { SyncCtxError } from "sync-ctx/core";
 import { BaselineStore } from "../server/baseline";
 import { createOpenBeforeHook, type InjectSettings } from "../server/hooks";
+import { safeRelFile } from "../server/paths";
 import { SyncCtxService } from "../server/service";
 import { FIXTURE, makeWorkspace } from "./helpers";
 
@@ -111,6 +114,90 @@ test("compile warnings for the injected target are kept on the baseline and repo
     assert.equal(st.status, "fresh");
     assert.ok(st.warnings?.some((w) => w.code === "BUDGET_SOFT"));
   } finally {
+    f.cleanup();
+  }
+});
+
+const STALE = "<!-- sync-ctx a 000000000000 docs/team.ctx.md -->\nstale slice";
+const reopen = (f: ReturnType<typeof makeWorkspace>, over: Record<string, unknown> = {}) => mk(f, { appendSystemPrompt: ["keep", STALE], ...over });
+
+/** Makes every read of the fixture source throw, which is the only way to reach the compile failure paths on demand. */
+function failSourceReads(t: TestContext, error: () => Error): () => void {
+  const real = fs.readFileSync;
+  const m = t.mock.method(fs, "readFileSync", ((p: never, o: never) => {
+    if (String(p).endsWith("team.ctx.md")) throw error();
+    return real(p, o);
+  }) as typeof fs.readFileSync);
+  syncBuiltinESMExports();
+  return () => {
+    m.mock.restore();
+    syncBuiltinESMExports();
+  };
+}
+
+test("no selection and autoInject off both strip a prior slice and keep other entries", async () => {
+  const f = makeWorkspace();
+  try {
+    const none = (await setup(f).hook(reopen(f, { metadata: {} }))) as Out;
+    assert.deepEqual(none?.appendSystemPrompt, ["keep"]);
+    const off = (await setup(f, { autoInject: false }).hook(reopen(f))) as Out;
+    assert.deepEqual(off?.appendSystemPrompt, ["keep"]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a locked source strips the prior slice and injects a BUSY notice", async (t) => {
+  const f = makeWorkspace();
+  const restore = failSourceReads(t, () => Object.assign(new Error("locked"), { code: "EBUSY" }));
+  try {
+    const { hook, baseline } = setup(f);
+    const out = (await hook(reopen(f))) as Out;
+    assert.deepEqual(out?.appendSystemPrompt, ["keep", "[sync-ctx] not injected (BUSY): docs/team.ctx.md locked — tell the user"]);
+    assert.equal(baseline.get("ag")?.status, "busy");
+  } finally {
+    restore();
+    f.cleanup();
+  }
+});
+
+test("an unexpected failure still strips the prior slice", async () => {
+  const f = makeWorkspace();
+  try {
+    const { hook, baseline } = setup(f);
+    baseline.record = () => {
+      throw new Error("boom");
+    };
+    const out = (await hook(reopen(f))) as Out;
+    assert.deepEqual(out?.appendSystemPrompt, ["keep"]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("an absolute file on a compile error never reaches the notice, agent-status or send-delta", async (t) => {
+  assert.equal(safeRelFile(path.resolve("x.ctx.md"), "fallback"), "fallback");
+  assert.equal(safeRelFile(undefined, "fallback"), "fallback");
+  assert.equal(safeRelFile("docs/inc.md", "fallback"), "docs/inc.md");
+
+  const f = makeWorkspace();
+  const svc = new SyncCtxService();
+  let restore = (): void => {};
+  try {
+    const hook = createOpenBeforeHook({ resolver: f.resolver, baseline: svc.baseline, settings: async () => ({ autoInject: true, maxInjectBytes: 131072 }) });
+    await hook(mk(f));
+    writeFileSync(f.src, FIXTURE.replace("alpha only", "alpha changed"));
+    restore = failSourceReads(t, () => new SyncCtxError("TOO_LARGE", `bad ${f.src}`, f.src, 3));
+
+    const ids = { workspaceId: "ws1", agentId: "ag" };
+    const st = await svc.agentStatus(f.resolver, ids);
+    assert.equal(st.notice, "[sync-ctx] error (TOO_LARGE): docs/team.ctx.md:3");
+    const env = { sender: async () => {}, settings: async () => null };
+    await assert.rejects(svc.sendDelta(f.resolver, { ...ids, expectedCurrentSha: "000000000000" }, env), { message: "[COMPILE_ERROR] docs/team.ctx.md:3" });
+    const out = (await hook(mk(f))) as Out;
+    assert.equal(out?.appendSystemPrompt?.at(-1), "[sync-ctx] error (TOO_LARGE): docs/team.ctx.md:3");
+  } finally {
+    restore();
     f.cleanup();
   }
 });

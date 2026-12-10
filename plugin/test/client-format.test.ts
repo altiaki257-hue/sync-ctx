@@ -46,6 +46,8 @@ test("pillLabel covers every status and pending selections", () => {
   assert.equal(pillLabel({ status: "error", ...base, injectedSha: "111", notice: "n" }, "a.ctx.md#x"), "x · slice error");
   assert.equal(pillLabel({ status: "disabled", ...base }, "a.ctx.md#x"), "x · auto-inject off");
   assert.equal(pillLabel({ status: "disabled", ...base }, null), null);
+  // Nothing was injected while disabled, so the label follows the selection, not the target of the last open.
+  assert.equal(pillLabel({ status: "disabled", ...base }, "a.ctx.md#y"), "y · auto-inject off");
   assert.equal(pillLabel({ status: "busy", ...base }, "a.ctx.md#x"), "x · busy");
   assert.equal(pillLabel({ status: "unknown" }, "a.ctx.md#y"), "y · applies next open");
   assert.equal(pillLabel({ status: "fresh", ...base, tokens: 1 }, "a.ctx.md#y"), "y · applies next open");

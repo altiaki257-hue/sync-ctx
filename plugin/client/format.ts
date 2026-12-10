@@ -132,7 +132,7 @@ export function pillLabel(status: AgentStatus | undefined, selected: unknown): s
 
   const injected = injectedValue(status);
   const target = status.target ?? sel?.target ?? "slice";
-  if (status.status === "disabled") return hasSelection ? `${target} · auto-inject off` : null;
+  if (status.status === "disabled") return hasSelection ? `${sel?.target ?? target} · auto-inject off` : null;
   if (!hasSelection && injected) return `${target} · removed next open`;
   if (hasSelection && !sel) return "slice · invalid selection";
   if (sel && status.status !== "error" && sel.value !== injected) return `${sel.target} · applies next open`;

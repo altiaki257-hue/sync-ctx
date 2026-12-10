@@ -10,7 +10,7 @@ import { MONO, type Theme } from "./styles";
 
 type Notice = { tone: "warn" | "danger"; text: string } | null;
 
-type ToggleRequest = { d: Directive; tag: string; enabled: boolean; allowSideEffects?: boolean };
+type ToggleRequest = { d: Directive; tag: string; enabled: boolean; expectSha: string; expectRaw: string; allowSideEffects?: boolean };
 type SideEffect = { id: string; openLine: number; added: string[]; removed: string[] };
 
 export function BlocksPane({ theme, workspaceId, source, inspect, refetch }: { theme: Theme; workspaceId: string; source: string; inspect: InspectResult; refetch: () => void }) {
@@ -20,11 +20,13 @@ export function BlocksPane({ theme, workspaceId, source, inspect, refetch }: { t
   const [notice, setNotice] = useState<Notice>(null);
   const [sideEffects, setSideEffects] = useState<{ request: ToggleRequest; affected: SideEffect[] } | null>(null);
   const tags = inspect.frontmatter.targets;
+  // The listed side effects belong to one file version; a refetch must not let "Apply anyway" write another set.
+  if (sideEffects && sideEffects.request.expectSha !== inspect.rawSha) setSideEffects(null);
 
   // Not optimistic: the card only changes when the server returns the re-inspected file.
   const mutation = useMutation({
     mutationFn: (v: ToggleRequest) =>
-      toggle({ workspaceId, source, expectSha: inspect.rawSha, line: v.d.openLine, expectRaw: v.d.raw, tag: v.tag, enabled: v.enabled, allowSideEffects: v.allowSideEffects }),
+      toggle({ workspaceId, source, expectSha: v.expectSha, line: v.d.openLine, expectRaw: v.expectRaw, tag: v.tag, enabled: v.enabled, allowSideEffects: v.allowSideEffects }),
     onSuccess: (res, v) => {
       if (res.status === "side-effects") {
         setNotice(null);
@@ -95,7 +97,7 @@ export function BlocksPane({ theme, workspaceId, source, inspect, refetch }: { t
                       strike={s.excluded}
                       disabled={mutation.isPending}
                       accessibilityLabel={`${tag}: ${s.member ? "included" : "excluded"}${s.member && !s.explicit ? " (inherited)" : ""}. Tap to ${s.member ? "remove" : "add"} it`}
-                      onPress={() => mutation.mutate({ d, tag, enabled: toggleIntent(d, tag) })}
+                      onPress={() => mutation.mutate({ d, tag, enabled: toggleIntent(d, tag), expectSha: inspect.rawSha, expectRaw: d.raw })}
                     />
                   );
                 })}

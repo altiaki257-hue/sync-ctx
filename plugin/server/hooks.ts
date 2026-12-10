@@ -4,7 +4,7 @@ import { SLICE_KEY } from "../shared/contracts";
 import { sliceWarnings, targetManifest, type BaselineStore } from "./baseline";
 import { discoverSources } from "./discovery";
 import { errnoCode } from "./errors";
-import { isInside, isWellFormedSource, realpath } from "./paths";
+import { isInside, isWellFormedSource, realpath, safeRelFile } from "./paths";
 import { resolveWorkspaceRoot, type WorkspaceResolver } from "./workspace";
 
 export interface InjectSettings {
@@ -73,6 +73,13 @@ export function withPrompt(request: PluginSessionOpenRequest, text: string): Ope
   return { ...request, appendSystemPrompt: next };
 }
 
+/** For opens that inject nothing: an earlier open's slice must not survive as if it were current. */
+function stripPrior(request: PluginSessionOpenRequest): OpenHookResult {
+  const existing = request.appendSystemPrompt ?? [];
+  const filtered = existing.filter((p) => !isPriorSyncCtx(p));
+  return filtered.length === existing.length ? undefined : { ...request, appendSystemPrompt: filtered };
+}
+
 const TELL_USER = " — tell the user";
 
 /** Q8: the one-line notice for a selected slice that was not injected; it never carries a host path. */
@@ -118,7 +125,7 @@ export function createOpenBeforeHook(deps: OpenHookDeps): (request: PluginSessio
     const rawSelection = Object.hasOwn(metadata, SLICE_KEY) ? metadata[SLICE_KEY] : Object.hasOwn(request.labels, SLICE_KEY) ? request.labels[SLICE_KEY] : undefined;
     if (rawSelection === undefined) {
       deps.baseline.record(request.agentId, { status: "none", workspaceId });
-      return undefined;
+      return stripPrior(request);
     }
     selected({ agentId: request.agentId, workspaceId });
 
@@ -146,7 +153,7 @@ export function createOpenBeforeHook(deps: OpenHookDeps): (request: PluginSessio
     if (!settings) return failVisible("SETTINGS_UNREADABLE", notInjected("SETTINGS_UNREADABLE", "sync-ctx settings could not be read"), sel);
     if (!settings.autoInject) {
       deps.baseline.record(request.agentId, { status: "disabled", workspaceId, ...sel });
-      return undefined;
+      return stripPrior(request);
     }
     if (!canPrompt) {
       fail("NO_SYSTEM_PROMPT_CAP", "[sync-ctx] not injected (NO_SYSTEM_PROMPT_CAP): this agent cannot take an appended system prompt", sel);
@@ -175,12 +182,12 @@ export function createOpenBeforeHook(deps: OpenHookDeps): (request: PluginSessio
     const result = await compileWithRetry(hit.abs, root, sel.target);
     if ("busy" in result) {
       deps.baseline.record(request.agentId, { status: "busy", workspaceId, ...sel });
-      return undefined;
+      return withPrompt(request, notInjected("BUSY", `${sel.source} locked`));
     }
     if ("error" in result) {
       const err = result.error;
       const code = err instanceof SyncCtxError ? err.code : errnoCode(err) || "INTERNAL";
-      const where = err instanceof SyncCtxError ? `${err.file ?? sel.source}${err.line ? `:${err.line}` : ""}` : sel.source;
+      const where = err instanceof SyncCtxError ? `${safeRelFile(err.file, sel.source)}${err.line ? `:${err.line}` : ""}` : sel.source;
       const notice = clip(`[sync-ctx] error (${code}): ${where}`);
       return failVisible(code, notice, sel, err instanceof SyncCtxError ? err.line : undefined);
     }
@@ -222,7 +229,11 @@ export function createOpenBeforeHook(deps: OpenHookDeps): (request: PluginSessio
       } catch {
         // Recording is best effort; the hook itself must never throw.
       }
-      return undefined;
+      try {
+        return stripPrior(request);
+      } catch {
+        return undefined;
+      }
     }
   };
 }
