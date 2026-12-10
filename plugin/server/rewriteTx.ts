@@ -1,5 +1,5 @@
 import { compileContext, inspectContext, rewriteDirective, writeFileAtomic, SyncCtxError, type CompileResult, type DirectiveInfo, type InspectResult } from "sync-ctx/core";
-import { PluginRpcError, fsFailure } from "./errors";
+import { PluginRpcError, coreMessage, fsFailure } from "./errors";
 import { toInspectOutput, type InspectOutput } from "./inspectView";
 import type { KeyedMutex } from "./mutex";
 import { readSnapshotTyped, sha256Hex, type ResolvedSource } from "./sources";
@@ -61,8 +61,8 @@ const sameCandidate = (a: Candidate, b: Candidate): boolean =>
 
 const sameSet = (a: string[], b: string[]): boolean => a.length === b.length && a.every((x) => b.includes(x));
 
-function syncCtxFailure(err: unknown): never {
-  if (err instanceof SyncCtxError) throw new PluginRpcError("COMPILE_ERROR", err.message, err.code);
+function syncCtxFailure(err: unknown, source: string): never {
+  if (err instanceof SyncCtxError) throw new PluginRpcError("COMPILE_ERROR", coreMessage(err, source), err.code);
   throw err;
 }
 
@@ -113,7 +113,7 @@ export async function toggleBlockTag(mutex: KeyedMutex, req: ToggleRequest, seam
     try {
       inspected = inspectContext(source.abs, { root, sourceText: before.text });
     } catch (err) {
-      return syncCtxFailure(err);
+      return syncCtxFailure(err, source.rel);
     }
     if (!inspected.frontmatter.targets.includes(req.tag)) {
       throw new PluginRpcError("BAD_TAG", `"${req.tag}" is not a declared target`);
@@ -124,7 +124,7 @@ export async function toggleBlockTag(mutex: KeyedMutex, req: ToggleRequest, seam
 
     const wantMember = req.enabled;
     if (dir.targets.includes(req.tag) === wantMember) {
-      return { status: "ok", rawSha: before.rawSha, inspect: toInspectOutput(compileOrThrow(source.abs, root, before.text), inspected) };
+      return { status: "ok", rawSha: before.rawSha, inspect: toInspectOutput(compileOrThrow(source, root, before.text), inspected) };
     }
     const expected = wantMember ? [...dir.targets, req.tag] : without(dir.targets, req.tag);
 
@@ -179,16 +179,16 @@ export async function toggleBlockTag(mutex: KeyedMutex, req: ToggleRequest, seam
       return commit(withEffects.text, withEffects.compiled, withEffects.after);
     }
     if (compileError instanceof SyncCtxError) {
-      throw new PluginRpcError("COMPILE_REJECTED", `edit rejected: ${compileError.message}`, compileError.code);
+      throw new PluginRpcError("COMPILE_REJECTED", `edit rejected: ${coreMessage(compileError, source.rel)}`, compileError.code);
     }
     throw new PluginRpcError("NO_VALID_EDIT", `cannot ${req.enabled ? "add" : "remove"} "${req.tag}" on line ${req.line} without changing other targets`);
   });
 }
 
-function compileOrThrow(abs: string, root: string, text: string) {
+function compileOrThrow(source: ResolvedSource, root: string, text: string) {
   try {
-    return compileContext(abs, { root, sourceText: text });
+    return compileContext(source.abs, { root, sourceText: text });
   } catch (err) {
-    return syncCtxFailure(err);
+    return syncCtxFailure(err, source.rel);
   }
 }

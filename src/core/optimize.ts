@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { BlockRecord, Section, Tokenizer } from './types.js';
-import { CommentTracker, FenceTracker, compactGfmTable, findGfmTables, maskInlineCode } from './markdown.js';
+import { CommentTracker, FenceTracker, compactGfmTable, cutRanges, findGfmTables, scanLine } from './markdown.js';
 import { levelsMatch, type HeadingNode, type Membership, type ParsedDoc } from './parser.js';
 
 /**
@@ -50,30 +50,8 @@ interface StripResult {
 
 /** Removes closed HTML comments outside inline code; an opener with no closer anywhere later stays literal. */
 function stripComments(line: string, inComment: boolean, closesLater: () => boolean): StripResult {
-  // Markers are located in the mask (as CommentTracker does); output is always sliced from the original line.
-  const masked = maskInlineCode(line);
-  let out = '';
-  let i = 0;
-  let removed = false;
-  if (inComment) {
-    const end = masked.indexOf('-->');
-    if (end < 0) return { text: '', open: true, removed: true };
-    i = end + 3;
-    removed = true;
-  }
-  for (let start = masked.indexOf('<!--', i); start >= 0; start = masked.indexOf('<!--', i)) {
-    out += line.slice(i, start);
-    const end = masked.indexOf('-->', start + 4);
-    if (end >= 0) {
-      removed = true;
-      i = end + 3;
-      continue;
-    }
-    if (closesLater()) return { text: out, open: true, removed: true };
-    out += '<!--';
-    i = start + 4;
-  }
-  return { text: out + line.slice(i), open: false, removed };
+  const { comments, open } = scanLine(line, inComment, closesLater);
+  return { text: cutRanges(line, comments), open, removed: comments.length > 0 };
 }
 
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;

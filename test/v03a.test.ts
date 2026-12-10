@@ -108,12 +108,23 @@ test('F1: body text of a shallower section is not left under a deeper preamble h
   assert.deepEqual(r.targets[0]!.structure, ['# Team', '## Shared rules', '# Team']);
 });
 
-test('M2: a --> inside inline code does not close a multi-line comment', (t) => {
-  const src = `${fm('', '[a]')}<!-- @sync: a -->\nbefore\n<!--\nthe closer is \`-->\`\nSECRET hidden\n-->\nafter\n<!-- @end -->\n`;
-  const out = outputs(compileSrc(t, src)).a!;
-  assert.doesNotMatch(out, /SECRET/);
-  assert.equal(out, 'before\nafter\n');
-  assert.equal(compactMarkdown('x <!-- `-->` SECRET hidden --> y'), 'x  y');
+test('M2: parser and compactor close a comment at the same --> even inside backticks', (t) => {
+  // CommonMark: backticks are literal inside a comment, so the first --> closes it and the trailing ` is visible text.
+  const src = `${fm('', '[a]')}<!-- @sync: a -->\nbefore\n<!--\nHIDDEN\nthe closer is \`-->\`\n## After\ntext\n<!-- @end -->\n`;
+  const r = compileSrc(t, src);
+  assert.equal(outputs(r).a, 'before\n`\n\n## After\n\ntext\n');
+  assert.deepEqual(r.targets[0]!.structure, ['## After']);
+  assert.equal(compactMarkdown('x <!-- `-->` y'), 'x ` y');
+});
+
+test('M2: comments and inline code are scanned left to right, whichever starts first', () => {
+  const literal = 'Use `<!-- not a comment` and `-->` safely';
+  assert.equal(compactMarkdown(literal), literal);
+  assert.equal(compactMarkdown('see <!-- hidden ` tick --> and `code`'), 'see  and `code`');
+  assert.equal(compactMarkdown('<!-- a ` b --> Keep `x`'), ' Keep `x`');
+  assert.equal(compactMarkdown('<!-- a ` b --> Keep `x`\nImportant\n<!-- note -->'), ' Keep `x`\nImportant');
+  // CommonMark: an escaped backtick opens no code span, so the comment after it is real.
+  assert.equal(compactMarkdown('\\` <!-- hidden --> `'), '\\`  `');
 });
 
 test('Q9: budgetTargets limits which hard budgets fail', (t) => {

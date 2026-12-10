@@ -1,5 +1,5 @@
 import { SyncCtxError, type Frontmatter, type Section } from './types.js';
-import { CommentTracker, DIRECTIVE_LIKE, DIRECTIVE_TYPO, FenceTracker, maskInlineCode, parseHeading, shiftHeadings, stripInlineCode } from './markdown.js';
+import { CommentTracker, DIRECTIVE_LIKE, DIRECTIVE_TYPO, FenceTracker, cutRanges, parseHeading, shiftHeadings, stripInlineCode } from './markdown.js';
 import { matchInclude, resolveInclude, type IncludeContext, type IncludeSpan } from './includes.js';
 
 export interface Expr {
@@ -82,18 +82,9 @@ const END = /^<!--\s*@end\s*-->$/;
 const isDirectiveLine = (line: string): boolean => OPEN.test(line.trim()) || END.test(line.trim());
 const MARKDOWN_EXT = /\.(?:md|mdx|markdown)$/i;
 
-/** `inside`: the line starts inside a comment. `stillOpen`: a comment is still open after it. */
-function hasTextOutsideComments(line: string, inside: boolean, stillOpen: boolean): boolean {
-  // Inline code is masked, not removed: it is content, and a `<!--` inside it is literal.
-  let s = maskInlineCode(line);
-  if (inside) {
-    const end = s.indexOf('-->');
-    if (end < 0) return false;
-    s = s.slice(end + 3);
-  }
-  s = s.replace(/<!--.*?-->/g, '');
-  const start = stillOpen ? s.indexOf('<!--') : -1;
-  return (start < 0 ? s : s.slice(0, start)).trim() !== '';
+/** `comments`: the line's comment ranges, from `CommentTracker.spans`. */
+function hasTextOutsideComments(line: string, comments: readonly [number, number][]): boolean {
+  return cutRanges(line, comments).trim() !== '';
 }
 
 export function parseExpr(raw: string, line: number, fm: Frontmatter, file: string): Expr {
@@ -173,7 +164,7 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
     if (comments.openAt !== null) {
       // Inside a multi-line comment: plain content, never a heading, directive or @include.
       comments.step(line, i);
-      if (hasTextOutsideComments(line, true, comments.openAt !== null)) noteUntagged(line, lineNo);
+      if (hasTextOutsideComments(line, comments.spans)) noteUntagged(line, lineNo);
       (cur ??= newChunk(lineNo)).lines.push(line);
       continue;
     }
@@ -247,7 +238,7 @@ export function parseBody(body: string[], startLine: number, fm: Frontmatter, ct
       cur = null;
       continue;
     }
-    if (hasTextOutsideComments(line, false, comments.openAt !== null)) noteUntagged(line, lineNo);
+    if (hasTextOutsideComments(line, comments.spans)) noteUntagged(line, lineNo);
     (cur ??= newChunk(lineNo)).lines.push(line);
   }
 

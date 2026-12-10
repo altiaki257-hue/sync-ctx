@@ -6,6 +6,7 @@ import test from "node:test";
 import { agentStatusRpc, buildRpc, inspectRpc, listRpc, toggleBlockTagRpc } from "../shared/contracts";
 import { PluginRpcError } from "../server/errors";
 import { SyncCtxService } from "../server/service";
+import { sha256Hex } from "../server/sources";
 import { bytes, makeWorkspace, tree, FIXTURE } from "./helpers";
 
 const rejects = (p: Promise<unknown>, code: string) =>
@@ -167,6 +168,25 @@ test("build maps raw fs failures to typed errors without absolute host paths", a
     await assert.rejects(svc.build(f.resolver, { workspaceId: "ws1", source: "docs/team.ctx.md" }), (e: unknown) => {
       assert.ok(e instanceof PluginRpcError, String(e));
       assert.ok(!e.message.includes(f.root), e.message);
+      return true;
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("N1 toggle-block-tag compile errors carry no absolute host path", async () => {
+  const f = makeWorkspace();
+  try {
+    const svc = new SyncCtxService();
+    const args = await toggleArgs(svc, f, "b", true);
+    const include = path.join(f.root, "secret.md").replaceAll("\\", "/");
+    // The include sits in the file being toggled, so the core error detail echoes the absolute host path.
+    writeFileSync(f.src, FIXTURE.replace("alpha only", `@include ${include}`));
+    const expectSha = sha256Hex(bytes(f.src));
+    await assert.rejects(svc.toggleBlockTag(f.resolver, { ...args, expectSha }), (err: Error) => {
+      assert.match(err.message, /^\[COMPILE_ERROR\] docs\/team\.ctx\.md:\d+: .*<absolute path>/);
+      assert.ok(!err.message.includes(include) && !err.message.includes(f.root), err.message);
       return true;
     });
   } finally {

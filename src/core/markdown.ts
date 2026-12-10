@@ -59,6 +59,21 @@ export function slugify(text: string): string {
 // GFM trims only spaces and tabs around cells; `String.trim` would also eat NBSP and other Unicode spaces.
 const trimCell = (s: string): string => s.replace(/^[ \t]+|[ \t]+$/g, '');
 
+/** End index of the first backtick run of exactly `len` at or after `from` (a code span's closer), or -1. */
+function closingRun(s: string, from: number, len: number): number {
+  for (let j = from; j < s.length; ) {
+    if (s[j] !== '`') {
+      j++;
+      continue;
+    }
+    let k = j;
+    while (s[k] === '`') k++;
+    if (k - j === len) return k;
+    j = k;
+  }
+  return -1;
+}
+
 /**
  * Splits a GFM table row into cells, trimmed of spaces/tabs. Escaped `\|` and pipes inside backtick code
  * spans never split; one leading and one trailing (unescaped) pipe are optional and dropped.
@@ -76,21 +91,8 @@ export function splitTableRow(line: string): string[] {
     if (ch === '`' && backslashes % 2 === 0) {
       let run = 1;
       while (s[i + run] === '`') run++;
-      let close = -1;
-      for (let j = i + run; j < s.length; ) {
-        if (s[j] !== '`') {
-          j++;
-          continue;
-        }
-        let k = j;
-        while (s[k] === '`') k++;
-        if (k - j === run) {
-          close = j;
-          break;
-        }
-        j = k;
-      }
-      const end = close >= 0 ? close + run : i + run;
+      const close = closingRun(s, i + run, run);
+      const end = close >= 0 ? close : i + run;
       cur += s.slice(i, end);
       i = end;
       backslashes = 0;
@@ -194,18 +196,67 @@ export function compactGfmTable(lines: readonly string[]): string[] {
   return after && JSON.stringify(after) === JSON.stringify(before) ? out : lines.slice();
 }
 
-const INLINE_CODE = /(`+).*?\1/g;
-
-export function stripInlineCode(line: string): string {
-  return line.replace(INLINE_CODE, '');
+export interface LineScan {
+  /** `[start, end)` ranges of `line` that are HTML comment text. */
+  comments: [number, number][];
+  /** `[start, end)` ranges of inline code spans outside comments. */
+  code: [number, number][];
+  /** A comment is still open at the end of the line. */
+  open: boolean;
 }
 
 /**
- * Same-length mask of inline code spans, so marker positions still index the original line. Every comment scanner
- * must use this: one that sees a `-->` inside backticks while another does not leaks hidden comment text.
+ * The one scanner for comments and inline code; separate scanners that disagree leak hidden text or drop visible
+ * text. As in CommonMark, whichever starts first wins: inside a code span `<!--`/`-->` are literal, and inside a
+ * comment backticks are literal, so the first `-->` closes it. A `<!--` with no `-->` on the line opens a comment
+ * only when `closesLater()`.
  */
-export function maskInlineCode(line: string): string {
-  return line.replace(INLINE_CODE, (m) => 'x'.repeat(m.length));
+export function scanLine(line: string, inside: boolean, closesLater: () => boolean): LineScan {
+  const comments: [number, number][] = [];
+  const code: [number, number][] = [];
+  let i = 0;
+  if (inside) {
+    const end = line.indexOf('-->');
+    if (end < 0) return { comments: [[0, line.length]], code, open: true };
+    i = end + 3;
+    comments.push([0, i]);
+  }
+  while (i < line.length) {
+    if (line[i] === '\\' && (line[i + 1] === '\\' || line[i + 1] === '`')) {
+      i += 2;
+    } else if (line[i] === '`') {
+      let j = i;
+      while (line[j] === '`') j++;
+      const end = closingRun(line, j, j - i);
+      if (end >= 0) code.push([i, end]);
+      i = end >= 0 ? end : j;
+    } else if (line.startsWith('<!--', i)) {
+      const end = line.indexOf('-->', i + 4);
+      if (end >= 0) {
+        comments.push([i, end + 3]);
+        i = end + 3;
+      } else if (closesLater()) {
+        comments.push([i, line.length]);
+        return { comments, code, open: true };
+      } else i += 4;
+    } else i++;
+  }
+  return { comments, code, open: false };
+}
+
+/** `line` without the given ascending, non-overlapping `[start, end)` ranges. */
+export function cutRanges(line: string, ranges: readonly [number, number][]): string {
+  let out = '';
+  let pos = 0;
+  for (const [start, end] of ranges) {
+    out += line.slice(pos, start);
+    pos = end;
+  }
+  return out + line.slice(pos);
+}
+
+export function stripInlineCode(line: string): string {
+  return cutRanges(line, scanLine(line, false, () => false).code);
 }
 
 export function normalizeNewlines(text: string): string {
@@ -230,6 +281,8 @@ export const DIRECTIVE_TYPO =
 export class CommentTracker {
   /** 0-based index of the line that opened the current comment, or null. */
   openAt: number | null = null;
+  /** Comment ranges of the line last fed to `step`. */
+  spans: readonly [number, number][] = [];
   private readonly closesAt: Int32Array;
 
   /** `barrier` marks extra lines a comment may never span (the parser passes its directive lines). */
@@ -239,7 +292,7 @@ export class CommentTracker {
     for (let j = lines.length - 1; j >= 0; j--) {
       const l = lines[j] as string;
       const wall = matchFenceOpen(l) !== null || (barrier?.(l) ?? false);
-      this.closesAt[j] = wall ? 0 : maskInlineCode(l).includes('-->') ? 1 : (this.closesAt[j + 1] as number);
+      this.closesAt[j] = wall ? 0 : l.includes('-->') ? 1 : (this.closesAt[j + 1] as number);
     }
   }
 
@@ -254,31 +307,10 @@ export class CommentTracker {
    */
   step(line: string, i: number): boolean {
     const wasIn = this.openAt !== null;
-    const s = maskInlineCode(line);
-    let pos = 0;
-    let inside = wasIn;
-    for (;;) {
-      if (inside) {
-        const end = s.indexOf('-->', pos);
-        if (end < 0) break;
-        pos = end + 3;
-        inside = false;
-        this.openAt = null;
-        continue;
-      }
-      const start = s.indexOf('<!--', pos);
-      if (start < 0) break;
-      const end = s.indexOf('-->', start + 4);
-      if (end >= 0) {
-        pos = end + 3;
-        continue;
-      }
-      if (this.closesAfter(i)) {
-        inside = true;
-        this.openAt = i;
-      }
-      break;
-    }
+    const r = scanLine(line, wasIn, () => this.closesAfter(i));
+    this.spans = r.comments;
+    if (!r.open) this.openAt = null;
+    else if (!wasIn || r.comments.length > 1) this.openAt = i;
     return wasIn;
   }
 }
