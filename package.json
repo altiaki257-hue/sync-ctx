@@ -1,6 +1,6 @@
 {
   "name": "sync-ctx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Compile one tagged Markdown source into token-optimized per-subagent context files with manifest and minimal update deltas.",
   "license": "MIT",
   "repository": {

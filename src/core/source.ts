@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { SyncCtxError, type CompileOptions, type Frontmatter } from './types.js';
+import { SyncCtxError, type CompileOptions, type Frontmatter, type LineRangeRecord } from './types.js';
 import { parseFrontmatter, splitFrontmatter } from './frontmatter.js';
 import { MAX_INCLUDE_BYTES, MAX_INCLUDE_DEPTH, MAX_TOTAL_EXPANDED_BYTES, escapesRoot, toPosix } from './includes.js';
 import { normalizeNewlines } from './markdown.js';
@@ -67,6 +67,8 @@ export interface ParsedSource extends LoadedSource {
   doc: ParsedDoc;
   /** Source plus every transitively included file, root-relative POSIX, sorted. */
   dependencies: string[];
+  /** Every `:Lx-Ly` include, in expansion order. */
+  lineRanges: LineRangeRecord[];
 }
 
 export function parseSource(sourcePath: string, options: CompileOptions): ParsedSource {
@@ -76,6 +78,7 @@ export function parseSource(sourcePath: string, options: CompileOptions): Parsed
   const { fmLines, body, bodyStartLine } = splitFrontmatter(text, file);
   const frontmatter = parseFrontmatter(fmLines, file);
   const deps = new Set<string>([file]);
+  const lineRanges: LineRangeRecord[] = [];
   const doc = parseBody(body, bodyStartLine, frontmatter, {
     file,
     dir: path.dirname(srcReal),
@@ -87,7 +90,8 @@ export function parseSource(sourcePath: string, options: CompileOptions): Parsed
       maxTotalBytes: options.maxTotalExpandedBytes ?? MAX_TOTAL_EXPANDED_BYTES,
       usedBytes: 0,
       deps,
+      lineRanges,
     },
   });
-  return { ...loaded, text, sourceSha: sha256(text), frontmatter, doc, dependencies: [...deps].sort() };
+  return { ...loaded, text, sourceSha: sha256(text), frontmatter, doc, dependencies: [...deps].sort(), lineRanges };
 }

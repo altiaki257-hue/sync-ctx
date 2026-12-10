@@ -8,18 +8,19 @@ plugin can import it directly. Pipeline: frontmatter -> parser (+includes) -> me
 |------|------|
 | `src/core/types.ts` | Public types, `SyncCtxError` (code, file, line). |
 | `src/core/markdown.ts` | Fence and multi-line comment trackers, ATX heading parse/shift, slugify, directive-typo shape, inline-code helpers; GFM tables (O7): `splitTableRow` (escaped pipes, code spans), `parseGfmTable`, `findGfmTables`, `compactGfmTable` (re-parse-verified single-space padding + minimal delimiter). |
-| `src/core/frontmatter.ts` | `splitFrontmatter`, strict YAML-subset parser, schema validation (targets, groups, requires cycles, budgets). |
+| `src/core/frontmatter.ts` | `splitFrontmatter`, strict YAML-subset parser, schema validation (targets, groups, requires cycles, budgets, `cache: {model, minTokens, basePrefixTokens}`); `CACHE_MIN_TOKENS`, `CACHE_MODEL_PRESETS`, `resolveCacheMinTokens` (O10a). |
 | `src/core/includes.ts` | `@include` parsing, root/secret/symlink/size/depth/cycle checks, heading (ambiguity-checked) and line-range slicing, `path#symbol` for code files via `findCodeSymbols` (O4: overloads merged; fails closed on missing/ambiguous/incomplete), code-fence wrapping of non-Markdown includes; every result carries an `IncludeSpan` (raw lines, O12). |
 | `src/core/outline.ts` | Pure, zero-dep structural outlines for `@include path:outline` (Markdown `- L7-22 Title`; TS/JS ES/CJS exports + `.d.ts` ambient decls; Python defs/classes/decorators/constants) with `L28-114` spans. `findCodeSymbols(text, ext)` returns `CodeSymbol`s (name, kind, start/end/docStart lines, signature) for reuse by `@include path#symbol`. JSX-, regex- and template-aware lexer; flags `incomplete` on unbalanced input. |
 | `src/core/parser.ts` | Body walk: directives, scopes, heading stack, chunks; `parseExpr`; `resolveMembership` (requires fixpoint); `levelsMatch`. |
 | `src/core/optimize.ts` | `estimateTokens`, `compactMarkdown` (GFM tables compacted, other `|` lines are prose), `renderTarget` (breadcrumbs, dedup, O12 contained-include pointers, block records). |
 | `src/core/source.ts` | `loadSource`/`parseSource`: root + realpath(.native) confinement, 512 KiB cap, `sourceText` seam (unsaved buffers), `rawSha` (raw bytes) vs `sourceSha` (BOM/LF-normalized), transitive `dependencies`. |
-| `src/core/inspect.ts` | `inspectContext`: every `@sync`/`@preamble` block outside fences (even empty) with depth, parentId and `targets[]` via `resolveMembership`+`levelsMatch`; plus `dependencies`. |
+| `src/core/inspect.ts` | `inspectContext`: every `@sync`/`@preamble` block outside fences (even empty) with depth, parentId, `targets[]` via `resolveMembership`+`levelsMatch` and directly-owned `tokens` (`directiveTokens`, O11); plus `dependencies`. |
+| `src/core/audit.ts` | Zero-mutation diagnostics. `analyzeCachePrefix` (pure): preamble prefix tree (`all` -> subset -> per-target remainder), narrower-before-broader `@preamble` move suggestions, threshold advisor (hoist / `basePrefixTokens`). `auditContext`: per-block and per-`@include` tokens plus findings `WHOLE_FILE_HOTSPOT`, `DUPLICATE_CROSS_TARGET`, `UNUSED_GROUP`, `NOOP_EXCLUSION`, `DEAD_BLOCK`, `EMPTY_HEADING`, `LINE_RANGE_DRIFT` (vs previous `manifest.json`). Writes nothing. |
 | `src/core/rewrite.ts` | `rewriteDirective`: pure one-line tag rewrite using parser's `OPEN`; keeps BOM/EOL/indent/spacing, `STALE_DIRECTIVE`/`DIRECTIVE_MISMATCH` guards, tag injection rejected. |
-| `src/core/compiler.ts` | `compileContext` (in-memory), `buildContext` (atomic writes, stale cleanup, manifest last), `renameWithRetry`, `writeFileAtomic` (exported for the plugin). |
-| `src/core/diff.ts` | `diffManifest`: per-target sha, content-anchored block matching (moved/modified/added/removed), heading-skeleton changes, resend/reopen cost. O3: `splitBlockUnits` (exact, `join('')`), `computeUnitEdits` (anchor-unique, <=50% changed, <75% tokens, sha256-verified), `applyUnitEdits`, `unitEditTokens`; `BlockDelta.unitEdits`. |
+| `src/core/compiler.ts` | `compileContext` (in-memory; `compileWithInternals` shares parse/render state with audit; cache threshold precedence, `prefixBytes`, `preambleSha`, `lineRanges`), `buildContext` (atomic writes, stale cleanup, manifest last), `renameWithRetry`, `writeFileAtomic` (exported for the plugin). |
+| `src/core/diff.ts` | `diffManifest`: per-target sha, content-anchored block matching (moved/modified/added/removed), heading-skeleton changes, resend/reopen cost. O3: `splitBlockUnits` (exact, `join('')`), `computeUnitEdits` (anchor-unique, <=50% changed, <75% tokens, sha256-verified), `applyUnitEdits`, `unitEditTokens`; `BlockDelta.unitEdits`. O10d: `TargetDelta.preambleChanged` when the baseline `preambleSha` differs. |
 | `src/core/index.ts` | Public exports (`sync-ctx` and `sync-ctx/core`; both have `import` + `default` conditions). |
-| `src/cli.ts` | Thin CLI: arg parsing, terse tables/JSON, exit codes. |
+| `src/cli.ts` | Thin CLI: `build`/`check`/`diff`/`stats [--blocks] [--cache]`/`audit [--json]`, terse tables/JSON, exit codes; `diff` prints `[preamble changed — shared cache prefix invalidated]`. |
 | `llms.txt` | Agent-discovery summary (capabilities, benchmarks, non-goals, commands). |
 | `test/*.test.ts` | `node:test` suites; compiled to `dist-test/` by `tsconfig.test.json`. `test/fixtures/demo` is the README demo. |
 
@@ -27,7 +28,8 @@ Key invariants:
 - A chunk never splits a code fence (directives/headings inside fences are inert), so
   per-chunk compaction cannot corrupt code.
 - Block key = `<pre|body>:<heading path>#<ordinal>`; diffs match on key, compare on hash.
-- Manifest holds hashes only (no text), no timestamps: rebuilding unchanged input is byte-identical.
+- Manifest holds hashes only (no text), no timestamps: rebuilding unchanged input is byte-identical. `lineRanges` is written only when a `:Lx-Ly` include exists.
+- Diagnostics (`audit`, `stats --blocks/--cache`) never reorder or rewrite compiled text.
 
 ## Paseo plugin (`plugin/`)
 

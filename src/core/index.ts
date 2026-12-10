@@ -1,5 +1,5 @@
 export * from './types.js';
-export { TARGET_ID, parseFrontmatter, splitFrontmatter } from './frontmatter.js';
+export { CACHE_MODEL_PRESETS, TARGET_ID, parseFrontmatter, resolveCacheMinTokens, splitFrontmatter } from './frontmatter.js';
 export {
   MAX_INCLUDE_BYTES,
   MAX_INCLUDE_DEPTH,
@@ -14,7 +14,23 @@ export type { IncludeSpan } from './includes.js';
 export { OUTLINE_EXTENSIONS, findCodeSymbols, outlineSource } from './outline.js';
 export type { CodeSymbol, CodeSymbolKind, CodeSymbols } from './outline.js';
 export { levelsMatch, parseBody, parseExpr, resolveMembership } from './parser.js';
-export { inspectContext } from './inspect.js';
+export { directiveTokens, inspectContext } from './inspect.js';
+export { HOTSPOT_TOKENS, analyzeCachePrefix, auditContext } from './audit.js';
+export type {
+  AuditBlock,
+  AuditCode,
+  AuditFinding,
+  AuditInclude,
+  AuditOptions,
+  AuditResult,
+  CacheAdvisor,
+  CacheAnalysis,
+  CacheMoveSuggestion,
+  CachePrefixInput,
+  CacheTier,
+  PreambleBlock,
+  PrefixTarget,
+} from './audit.js';
 export { rewriteDirective } from './rewrite.js';
 export type { DirectiveEdit } from './rewrite.js';
 export type { Chunk, Expr, HeadingNode, Membership, ParsedDoc } from './parser.js';

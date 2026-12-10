@@ -226,6 +226,8 @@ export interface TargetDelta {
   reopenCostTokens: number;
   /** True when re-sending the whole file is no more expensive than the delta (never when history must be replayed). */
   resend: boolean;
+  /** Set (true) only when the baseline recorded a `preambleSha` and the preamble text changed: the cached prefix is gone. */
+  preambleChanged?: true;
 }
 
 export interface DiffResult {
@@ -411,8 +413,12 @@ export function diffManifest(prev: Manifest | null, next: CompileResult, tokeniz
       });
       continue;
     }
+    const preambleChanged = old.preambleSha !== undefined && old.preambleSha !== t.preambleSha;
     if (old.sha === t.sha) {
-      targets.push({ ...base, status: 'unchanged', added: [], modified: [], removed: [], moved: [], headingChanges: [], deltaTokens: 0, resend: false });
+      // `sha` hashes preamble and body joined, so a block crossing the boundary keeps `sha` but moves the cache prefix.
+      const same: TargetDelta = { ...base, status: 'unchanged', added: [], modified: [], removed: [], moved: [], headingChanges: [], deltaTokens: 0, resend: false };
+      if (preambleChanged) same.preambleChanged = true;
+      targets.push(same);
       continue;
     }
     const mb = matchBlocks(old.blocks ?? [], t.blocks);
@@ -438,7 +444,7 @@ export function diffManifest(prev: Manifest | null, next: CompileResult, tokeniz
           (removed.length ? tokenizer(removed.join('\n')) : 0) +
           mb.moved.reduce((s, mv) => s + tokenizer(`${mv.fromKey} -> ${mv.toKey}`), 0) +
           headingChanges.reduce((s, h) => s + tokenizer(`${h.before ?? ''} -> ${h.after ?? ''}`), 0);
-    targets.push({
+    const delta: TargetDelta = {
       ...base,
       status: 'changed',
       added,
@@ -449,7 +455,9 @@ export function diffManifest(prev: Manifest | null, next: CompileResult, tokeniz
       headingChanges,
       deltaTokens,
       resend: resendFor('changed', deltaTokens, t.tokens),
-    });
+    };
+    if (preambleChanged) delta.preambleChanged = true;
+    targets.push(delta);
   }
   for (const [name, old] of Object.entries(prev?.targets ?? {})) {
     if (next.targets.some((t) => t.target === name)) continue;

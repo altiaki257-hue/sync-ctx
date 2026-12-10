@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { SyncCtxError } from './types.js';
+import { SyncCtxError, type LineRangeRecord } from './types.js';
 import { findCodeSymbols, outlineSource, type CodeSymbol } from './outline.js';
 import { CommentTracker, DIRECTIVE_LIKE, FenceTracker, normalizeNewlines, parseHeading, slugify, stripInlineCode } from './markdown.js';
 
@@ -18,6 +19,8 @@ export interface IncludeContext {
   usedBytes?: number;
   /** Receives the root-relative POSIX path of every file read by `@include`, at any depth. */
   deps?: Set<string>;
+  /** Receives every `:Lx-Ly` include (any depth), for drift tracking. */
+  lineRanges?: LineRangeRecord[];
 }
 
 export interface IncludeSpec {
@@ -237,6 +240,13 @@ export function resolveInclude(arg: string, fromDir: string, ctx: IncludeContext
     offset = a - 1;
     end = b;
     lines = all.slice(a - 1, b);
+    ctx.lineRanges?.push({
+      file: rel,
+      startLine: a,
+      endLine: b,
+      hash: createHash('sha256').update(lines.join('\n')).digest('hex'),
+      sourceLine: site.line,
+    });
   }
   if (ctx.maxTotalBytes !== undefined) {
     ctx.usedBytes = (ctx.usedBytes ?? 0) + Buffer.byteLength(lines.join('\n'), 'utf8');

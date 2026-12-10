@@ -9,13 +9,15 @@ import {
   type Diagnostic,
   type Manifest,
   type TargetOutput,
+  type Tokenizer,
 } from './types.js';
-import { levelsMatch, resolveMembership } from './parser.js';
-import { parseSource } from './source.js';
-import { commonLeadingPieces, estimateTokens, renderTarget, sha256 } from './optimize.js';
+import { levelsMatch, resolveMembership, type Membership } from './parser.js';
+import { parseSource, type ParsedSource } from './source.js';
+import { commonLeadingPieces, estimateTokens, renderTarget, sha256, type RenderedTarget } from './optimize.js';
 import { diffManifest, type DiffResult } from './diff.js';
+import { resolveCacheMinTokens } from './frontmatter.js';
 
-export const CACHE_MIN_TOKENS = 1024;
+export { CACHE_MIN_TOKENS, CACHE_MODEL_PRESETS, resolveCacheMinTokens } from './frontmatter.js';
 export const MANIFEST_FILE = 'manifest.json';
 
 const round = (n: number, digits: number): number => Math.round(n * 10 ** digits) / 10 ** digits;
@@ -24,11 +26,42 @@ export function headerLine(target: string, sha: string, source: string): string 
   return `<!-- sync-ctx ${target} ${sha.slice(0, 12)} ${source} -->`;
 }
 
+/** Parse/render state behind a `CompileResult`, shared with `auditContext` so it never re-parses. */
+export interface CompileInternals {
+  parsed: ParsedSource;
+  members: Map<string, Membership>;
+  /** Parallel to `frontmatter.targets`. */
+  rendered: RenderedTarget[];
+  compact: boolean;
+  tokenizer: Tokenizer;
+}
+
+const checkCacheOption = (name: string, v: number | undefined): void => {
+  if (v !== undefined && (!Number.isSafeInteger(v) || v < 0)) {
+    throw new SyncCtxError('CACHE_OPTION', `${name} must be a non-negative integer, got ${String(v)}`);
+  }
+};
+
 /** Pure in-memory compile; throws SyncCtxError (with file:line) on any validation failure. */
 export function compileContext(sourcePath: string, options: CompileOptions = {}): CompileResult {
+  return compileWithInternals(sourcePath, options).result;
+}
+
+export function compileWithInternals(sourcePath: string, options: CompileOptions = {}): { result: CompileResult; internals: CompileInternals } {
   const tokenizer = options.tokenizer ?? estimateTokens;
-  const cacheMin = options.cacheMinTokens ?? CACHE_MIN_TOKENS;
-  const { file, srcReal, rootReal, rawSha, text, sourceSha, frontmatter: fm, doc, dependencies } = parseSource(sourcePath, options);
+  checkCacheOption('cacheMinTokens', options.cacheMinTokens);
+  checkCacheOption('cache.minTokens', options.cache?.minTokens);
+  checkCacheOption('cache.basePrefixTokens', options.cache?.basePrefixTokens);
+  const parsed = parseSource(sourcePath, options);
+  const { file, srcReal, rootReal, rawSha, text, sourceSha, frontmatter: fm, doc, dependencies } = parsed;
+  const oc = options.cache;
+  const cacheMin =
+    options.cacheMinTokens ??
+    oc?.minTokens ??
+    (oc?.model !== undefined ? resolveCacheMinTokens(oc.model) : undefined) ??
+    fm.cache?.minTokens ??
+    resolveCacheMinTokens(fm.cache?.model);
+  const basePrefix = oc?.basePrefixTokens ?? fm.cache?.basePrefixTokens ?? 0;
   const members = resolveMembership(doc, fm);
   const compact = options.compact ?? fm.compact;
   const header = options.header ?? fm.header;
@@ -47,7 +80,8 @@ export function compileContext(sourcePath: string, options: CompileOptions = {})
       if (j !== i) shared = Math.max(shared, commonLeadingPieces(r.preamble, other.preamble));
     });
     const tokens = tokenizer(content);
-    const sharedPrefixTokens = shared ? tokenizer(r.preamble.slice(0, shared).join('\n\n')) : 0;
+    const sharedText = r.preamble.slice(0, shared).join('\n\n');
+    const sharedPrefixTokens = shared ? tokenizer(sharedText) : 0;
     const out: TargetOutput = {
       target,
       file: `${target}.md`,
@@ -57,10 +91,12 @@ export function compileContext(sourcePath: string, options: CompileOptions = {})
       blocks: r.blocks,
       sharedPrefixTokens,
       cachePrefixRatio: tokens ? round(sharedPrefixTokens / tokens, 3) : 0,
-      cacheEligible: sharedPrefixTokens >= cacheMin,
+      cacheEligible: sharedPrefixTokens > 0 && sharedPrefixTokens + basePrefix >= cacheMin,
       dedupedBlocks: r.dedupedBlocks,
       structure: r.structure,
       structureSha: sha256(r.structure.join('\n')),
+      prefixBytes: shared ? Buffer.byteLength(sharedText, 'utf8') : 0,
+      preambleSha: sha256(pre),
     };
     const budget = (Object.hasOwn(fm.budgets.targets, target) ? fm.budgets.targets[target] : undefined) ?? fm.budgets.default;
     if (budget) out.budget = budget;
@@ -120,7 +156,7 @@ export function compileContext(sourcePath: string, options: CompileOptions = {})
   const totalTokens = targets.reduce((s, t) => s + t.tokens, 0);
   const baseline = masterTokens * targets.length;
   const sharedSum = targets.reduce((s, t) => s + t.sharedPrefixTokens, 0);
-  return {
+  const result: CompileResult = {
     sourcePath: srcReal,
     source: file,
     root: rootReal,
@@ -140,9 +176,13 @@ export function compileContext(sourcePath: string, options: CompileOptions = {})
       cacheEligible: targets.some((t) => t.cacheEligible),
       dedupedBlocks: targets.reduce((s, t) => s + t.dedupedBlocks, 0),
       untaggedLines: doc.untaggedLines,
+      cacheMinTokens: cacheMin,
+      basePrefixTokens: basePrefix,
     },
     warnings,
   };
+  if (parsed.lineRanges.length) result.lineRanges = parsed.lineRanges;
+  return { result, internals: { parsed, members, rendered, compact, tokenizer } };
 }
 
 export function createManifest(result: CompileResult): Manifest {
@@ -155,9 +195,13 @@ export function createManifest(result: CompileResult): Manifest {
       blocks: t.blocks.map(({ key, hash, tokens }) => ({ key, hash, tokens })),
       structure: t.structure,
       structureSha: t.structureSha,
+      prefixBytes: t.prefixBytes,
+      preambleSha: t.preambleSha,
     };
   }
-  return { version: 1, source: result.source, sourceSha: result.sourceSha, targets, stats: result.stats };
+  const m: Manifest = { version: 1, source: result.source, sourceSha: result.sourceSha, targets, stats: result.stats };
+  if (result.lineRanges?.length) m.lineRanges = result.lineRanges;
+  return m;
 }
 
 export function defaultOutDir(sourcePath: string): string {

@@ -2,19 +2,21 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  CACHE_MIN_TOKENS,
   SyncCtxError,
+  auditContext,
   buildContext,
   compileContext,
   defaultOutDir,
   diffManifest,
   readManifest,
+  type AuditResult,
   type BuildOptions,
+  type CacheAnalysis,
   type CompileResult,
   type Diagnostic,
 } from './core/index.js';
 
-const USAGE = `usage: sync-ctx <build|check|diff|stats> <file.ctx.md> [options]
+const USAGE = `usage: sync-ctx <build|check|diff|stats|audit> <file.ctx.md> [options]
   --out <dir>       output dir (default <dir-of-file>/_ctx)
   --root <dir>      include/security root (default <dir-of-file>)
   --json            compact JSON on stdout
@@ -23,6 +25,10 @@ const USAGE = `usage: sync-ctx <build|check|diff|stats> <file.ctx.md> [options]
   --strict          warnings fail
   --relax-budgets   hard budget overruns only warn
   --fail-stale      check: exit 3 when outputs are missing or stale
+  --blocks          stats: add per-block and per-@include token tables
+  --cache           stats: add the preamble prefix tree, move suggestions and threshold advisor
+audit: read-only authoring report (hotspots, duplicates, unused groups, no-op exclusions,
+  dead blocks, empty headings, :Lx-Ly drift vs --out manifest, cache prefix); exits 0 unless it cannot compile
 exit codes: 0 ok, 1 error, 2 usage, 3 stale outputs (check --fail-stale)`;
 
 interface Args {
@@ -31,6 +37,8 @@ interface Args {
   opts: BuildOptions;
   json: boolean;
   failStale: boolean;
+  blocks: boolean;
+  cache: boolean;
 }
 
 class UsageError extends Error {}
@@ -40,6 +48,8 @@ function parseArgs(argv: string[]): Args | 'help' {
   const opts: BuildOptions = {};
   let json = false;
   let failStale = false;
+  let blocks = false;
+  let cache = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string;
     const value = (): string => {
@@ -75,6 +85,12 @@ function parseArgs(argv: string[]): Args | 'help' {
       case '--fail-stale':
         failStale = true;
         break;
+      case '--blocks':
+        blocks = true;
+        break;
+      case '--cache':
+        cache = true;
+        break;
       default:
         if (a.startsWith('-')) throw new UsageError(`unknown option ${a}`);
         pos.push(a);
@@ -82,8 +98,9 @@ function parseArgs(argv: string[]): Args | 'help' {
   }
   const [cmd, file, extra] = pos;
   if (!cmd || !file || extra !== undefined) throw new UsageError('expected <command> <file>');
-  if (!['build', 'check', 'diff', 'stats'].includes(cmd)) throw new UsageError(`unknown command ${cmd}`);
-  return { cmd, file, opts, json, failStale };
+  if (!['build', 'check', 'diff', 'stats', 'audit'].includes(cmd)) throw new UsageError(`unknown command ${cmd}`);
+  if ((blocks || cache) && cmd !== 'stats') throw new UsageError('--blocks and --cache only apply to stats');
+  return { cmd, file, opts, json, failStale, blocks, cache };
 }
 
 const pct = (r: number): string => `${Math.round(r * 100)}%`;
@@ -97,14 +114,46 @@ function table(rows: (string | number)[][]): string {
 
 function summary(c: CompileResult): string {
   const s = c.stats;
-  const cacheNote = s.cacheEligible ? ' (eligible)' : s.sharedPrefixTokens > 0 ? ` (below ${CACHE_MIN_TOKENS} min)` : '';
+  const cacheNote = s.cacheEligible ? ' (eligible)' : s.sharedPrefixTokens > 0 ? ` (below ${s.cacheMinTokens} min)` : '';
   return (
     `master ${s.masterTokens} tok x${s.targets} -> ${s.totalTokens} tok, saved ${s.tokensSaved} (${s.savingsPct}%)` +
-    ` | cache prefix ${s.sharedPrefixTokens} tok${cacheNote} | dedup ${s.dedupedBlocks} | untagged ${s.untaggedLines}`
+    ` | cache prefix ${s.sharedPrefixTokens} tok${s.basePrefixTokens ? ` + base ${s.basePrefixTokens}` : ''}${cacheNote} | dedup ${s.dedupedBlocks} | untagged ${s.untaggedLines}`
   );
 }
 
 const warnLines = (w: Diagnostic[]): string[] => w.map((d) => `warn: ${d.message}`);
+
+function blockLines(a: AuditResult): string[] {
+  const out = [
+    'blocks:',
+    table([['block', 'kind', 'lines', 'tok', 'targets'], ...a.blocks.map((b) => [b.id, b.kind, `${b.openLine}-${b.endLine}`, b.tokens, b.targets.join(',') || '-'])]),
+  ];
+  if (a.includes.length === 0) out.push('includes: none');
+  else out.push('includes:', table([['line', 'tok', 'scope', 'include'], ...a.includes.map((i) => [i.line, i.tokens, i.isWholeFile ? 'whole' : 'slice', i.directive])]));
+  return out;
+}
+
+function cacheLines(c: CacheAnalysis): string[] {
+  const out = [`cache prefix tree (min ${c.cacheMinTokens}${c.basePrefixTokens ? `, base ${c.basePrefixTokens}` : ''}):`];
+  for (const t of c.tiers) {
+    const state = t.kind === 'remainder' ? ' (own)' : t.eligible ? ' eligible' : ' below min';
+    const where = t.lines ? ` [L${t.lines[0]}-${t.lines[1]}]` : '';
+    out.push(`${'  '.repeat(t.depth + 1)}${t.label}: +${t.tokens} tok -> prefix ${t.prefixTokens} tok${state}${where}`);
+  }
+  for (const m of c.moves) out.push(`move: ${m.message}; ${m.suggestion}`);
+  for (const a of c.advisors) out.push(`advisor: ${a.message}`);
+  return out;
+}
+
+function auditLines(a: AuditResult): string[] {
+  const warns = a.findings.filter((f) => f.severity === 'warn').length;
+  const out = [`audit ${a.source}: ${a.findings.length} finding(s) (${warns} warn, ${a.findings.length - warns} info)`];
+  for (const f of a.findings) {
+    out.push(`${f.severity} ${f.code}: ${f.message}`);
+    if (f.suggestion) out.push(`  -> ${f.suggestion}`);
+  }
+  return [...out, ...blockLines(a), ...cacheLines(a.cache)];
+}
 
 function freshness(c: CompileResult, outDir: string): 'fresh' | 'stale' | 'missing' {
   const prev = readManifest(outDir);
@@ -140,6 +189,13 @@ function run(args: Args, out: (s: string) => void): number {
     return 0;
   }
 
+  if (cmd === 'audit') {
+    const a = auditContext(file, { ...opts, outDir });
+    if (json) out(JSON.stringify(a));
+    else for (const l of auditLines(a)) out(l);
+    return 0;
+  }
+
   const c = compileContext(file, opts);
   if (cmd === 'check') {
     const fresh = freshness(c, outDir);
@@ -163,11 +219,14 @@ function run(args: Args, out: (s: string) => void): number {
       ]),
     );
     out(`update ${d.deltaTokens} tok vs full ${d.fullTokens} (saved ${d.savedTokens})`);
+    if (d.targets.some((t) => t.preambleChanged)) out('[preamble changed — shared cache prefix invalidated]');
     return 0;
   }
   // stats
+  const a = args.blocks || args.cache ? auditContext(file, { ...opts, outDir }) : null;
   if (json) {
-    out(JSON.stringify({ stats: c.stats, warnings: c.warnings, targets: c.targets.map(brief) }));
+    const extra = a ? { ...(args.blocks ? { blocks: a.blocks, includes: a.includes } : {}), ...(args.cache ? { cache: a.cache } : {}) } : {};
+    out(JSON.stringify({ stats: c.stats, warnings: c.warnings, targets: c.targets.map(brief), ...extra }));
     return 0;
   }
   out(
@@ -186,6 +245,8 @@ function run(args: Args, out: (s: string) => void): number {
   );
   out(summary(c));
   for (const l of warnLines(c.warnings)) out(l);
+  if (a && args.blocks) for (const l of blockLines(a)) out(l);
+  if (a && args.cache) for (const l of cacheLines(a.cache)) out(l);
   return 0;
 }
 
@@ -199,6 +260,7 @@ function brief(t: CompileResult['targets'][number]) {
     sharedPrefixTokens: t.sharedPrefixTokens,
     cachePrefixRatio: t.cachePrefixRatio,
     cacheEligible: t.cacheEligible,
+    prefixBytes: t.prefixBytes,
     dedupedBlocks: t.dedupedBlocks,
   };
 }

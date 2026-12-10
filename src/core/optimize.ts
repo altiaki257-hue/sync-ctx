@@ -208,6 +208,8 @@ export interface RenderedTarget {
   deduped: { key: string; line: number; containedIn?: { rel: string; startLine: number; endLine: number; line: number } }[];
   /** Rendered heading lines, in output order. */
   structure: string[];
+  /** 1-based source line of each `preamble` piece (heading line or chunk start), parallel to `preamble`. */
+  preambleLines: number[];
 }
 
 /**
@@ -224,8 +226,9 @@ export function renderTarget(doc: ParsedDoc, m: Membership, includeUntagged: boo
   const structure: string[] = [];
   const headingLine = (h: HeadingNode): string => (opts.compact ? compactMarkdown(h.raw).trim() || h.raw.trim() : h.raw.trimEnd());
 
-  const render = (section: Section, carried: readonly HeadingNode[]): { pieces: string[]; open: HeadingNode[] } => {
+  const render = (section: Section, carried: readonly HeadingNode[]): { pieces: string[]; lines: number[]; open: HeadingNode[] } => {
     const pieces: string[] = [];
+    const lines: number[] = [];
     // The heading chain a reader is currently under in the output; a heading closed by another must be repeated.
     const open = carried.slice();
     const ordinals = new Map<string, number>();
@@ -270,9 +273,11 @@ export function renderTarget(doc: ParsedDoc, m: Membership, includeUntagged: boo
         open.push(h);
         const line = headingLine(h);
         pieces.push(line);
+        lines.push(h.line);
         structure.push(line);
       }
       pieces.push(text);
+      lines.push(c.line);
       const n = ordinals.get(path) ?? 0;
       ordinals.set(path, n + 1);
       const key = `${section === 'preamble' ? 'pre' : 'body'}:${path}#${n}`;
@@ -280,13 +285,13 @@ export function renderTarget(doc: ParsedDoc, m: Membership, includeUntagged: boo
       else if (host && span) deduped.push({ key, line: c.line, containedIn: { rel: host.rel, startLine: host.startLine, endLine: host.endLine, line: host.line } });
       blocks.push({ key, hash: sha256(text).slice(0, 16), tokens: opts.tokenizer(text), text, section, line: c.line });
     }
-    return { pieces, open };
+    return { pieces, lines, open };
   };
 
   const pre = render('preamble', []);
   // Headings still open at the end of the preamble are already on screen: the body must not repeat them.
   const body = render('body', pre.open);
-  return { preamble: pre.pieces, body: body.pieces, blocks, dedupedBlocks: deduped.length, deduped, structure };
+  return { preamble: pre.pieces, body: body.pieces, blocks, dedupedBlocks: deduped.length, deduped, structure, preambleLines: pre.lines };
 }
 
 export function commonLeadingPieces(a: string[], b: string[]): number {

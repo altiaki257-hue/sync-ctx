@@ -1,9 +1,40 @@
-import { SyncCtxError, type Budget, type Frontmatter, type UntaggedMode } from './types.js';
+import { SyncCtxError, type Budget, type CacheConfig, type Frontmatter, type UntaggedMode } from './types.js';
 
 export const TARGET_ID = /^[a-z0-9][a-z0-9_-]*$/;
 export const RESERVED = 'all';
 
-const KEYS = new Set(['targets', 'groups', 'requires', 'untagged', 'compact', 'header', 'budgets']);
+/** Default minimum cacheable prefix in tokens (the `default` preset). */
+export const CACHE_MIN_TOKENS = 1024;
+
+/** Minimum cacheable prompt prefix (tokens) per model; values verified by the owner for v0.3c (2026-12-10). */
+export const CACHE_MODEL_PRESETS: Readonly<Record<string, number>> = Object.freeze({
+  'opus-5.5': 512,
+  'sonnet-5.5': 512,
+  'haiku-5.5': 512,
+  'opus-5': 512,
+  'claude-opus-5-5': 512,
+  'claude-sonnet-5-5': 512,
+  'claude-haiku-5-5': 512,
+  'claude-opus-5': 512,
+  'opus-4.8': 1024,
+  'sonnet-4.6': 1024,
+  'sonnet-5': 1024,
+  default: 1024,
+  'opus-4.7': 2048,
+  'opus-4.6': 4096,
+  'haiku-4.5': 4096,
+});
+
+/** `CACHE_MIN_TOKENS` when `model` is undefined; throws `CACHE_MODEL` for a key not in `CACHE_MODEL_PRESETS`. */
+export function resolveCacheMinTokens(model?: string): number {
+  if (model === undefined) return CACHE_MIN_TOKENS;
+  if (!Object.hasOwn(CACHE_MODEL_PRESETS, model)) {
+    throw new SyncCtxError('CACHE_MODEL', `unknown cache model "${model}" (valid: ${Object.keys(CACHE_MODEL_PRESETS).join(', ')})`);
+  }
+  return CACHE_MODEL_PRESETS[model] as number;
+}
+
+const KEYS = new Set(['targets', 'groups', 'requires', 'untagged', 'compact', 'header', 'budgets', 'cache']);
 
 export interface FmLine {
   text: string;
@@ -308,7 +339,7 @@ export function parseFrontmatter(lines: FmLine[], file: string): Frontmatter {
     }
   }
 
-  return {
+  const out: Frontmatter = {
     targets,
     groups,
     requires,
@@ -317,4 +348,26 @@ export function parseFrontmatter(lines: FmLine[], file: string): Frontmatter {
     header: bool('header', true),
     budgets,
   };
+  const cacheEntry = root.entries.get('cache');
+  if (cacheEntry) {
+    const cache: CacheConfig = {};
+    for (const k of asMap(cacheEntry).entries.values()) {
+      const s = asScalar(k);
+      if (k.key === 'model') {
+        if (!Object.hasOwn(CACHE_MODEL_PRESETS, s.value)) {
+          fail(s.line, `cache.model: unknown model "${s.value}" (valid: ${Object.keys(CACHE_MODEL_PRESETS).join(', ')})`);
+        }
+        cache.model = s.value;
+      } else if (k.key === 'minTokens' || k.key === 'basePrefixTokens') {
+        if (!/^\d+$/.test(s.value) || !Number.isSafeInteger(Number(s.value))) {
+          fail(s.line, `cache.${k.key} must be a non-negative integer, got "${s.value}"`);
+        }
+        cache[k.key] = Number(s.value);
+      } else {
+        fail(k.line, `cache: unknown key "${k.key}" (allowed: model, minTokens, basePrefixTokens)`);
+      }
+    }
+    out.cache = cache;
+  }
+  return out;
 }
