@@ -23,6 +23,7 @@ export function toInspectOutput(compiled: CompileResult, inspected: InspectResul
       cacheEligible: t.cacheEligible,
       dedupedBlocks: t.dedupedBlocks,
       ...(t.budget ? { budget: t.budget } : {}),
+      prefixBytes: t.prefixBytes,
       content: t.content,
     })),
     stats: compiled.stats,

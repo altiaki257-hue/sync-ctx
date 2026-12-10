@@ -6,7 +6,7 @@ import { z } from "zod";
 import { Banner, Button, Chip, Segmented } from "./atoms";
 import { BlocksPane } from "./blocks";
 import { useInspect, useSourceList, useWatchWorkspace } from "./data";
-import { errorMessage, formatPct, formatTokens, kindBadge, type InspectResult } from "./format";
+import { errorMessage, formatPct, formatTokens, kindBadge, warningLines, type InspectResult } from "./format";
 import { PreviewPane } from "./preview";
 import { useRegisterVisible, type VisibleRegistry } from "./registry";
 import { MONO, type Theme } from "./styles";
@@ -68,6 +68,16 @@ export function createPanel(registry: VisibleRegistry) {
           {watch.status === "error" ? (
             <Banner theme={theme} tone="warn">
               Live updates paused: {watch.error.message}
+            </Banner>
+          ) : null}
+          {list.data?.truncated ? (
+            <Banner theme={theme} tone="warn">
+              Discovery hit its file/depth cap; some .ctx.md files may be missing from this list.
+            </Banner>
+          ) : null}
+          {inspect.data && inspect.data.warnings.length > 0 ? (
+            <Banner theme={theme} tone="warn">
+              {warningLines(inspect.data.warnings).join("\n")}
             </Banner>
           ) : null}
           {!split ? (

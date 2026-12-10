@@ -50,23 +50,13 @@ export function PreviewPane({
         <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 16, rowGap: 8 }}>
           <Metric theme={theme} label="Tokens" value={formatTokens(current.tokens)} />
           <Metric theme={theme} label="Saved (all targets)" value={formatPct(inspect.stats.savingsPct)} tone="ok" />
-          <Metric theme={theme} label="Cache prefix" value={cacheLabel(current)} tone={current.cacheEligible ? "ok" : "muted"} />
+          <Metric theme={theme} label="Cache prefix (API split)" value={cacheLabel(current, inspect.stats.cacheMinTokens)} tone={current.cacheEligible ? "ok" : "muted"} />
           <Metric theme={theme} label="Deduped" value={String(current.dedupedBlocks)} />
           {budget ? <Metric theme={theme} label="Budget" value={budget.label} tone={budget.tone === "over" ? "danger" : budget.tone === "warn" ? "warn" : "ok"} /> : null}
         </View>
       ) : (
         <Text style={{ fontSize: 13, color: c.foregroundMuted }}>This file declares no targets.</Text>
       )}
-
-      {inspect.warnings.length > 0 ? (
-        <View style={{ gap: 4 }}>
-          {inspect.warnings.map((w, i) => (
-            <Text key={`${w.code}-${i}`} style={{ fontSize: 12, color: c.statusWarning }}>
-              {`${w.code}${w.target ? ` (${w.target})` : ""}${w.line ? ` L${w.line}` : ""}: ${w.message}`}
-            </Text>
-          ))}
-        </View>
-      ) : null}
 
       <ScrollView
         style={{ flex: 1, minHeight: 120, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}

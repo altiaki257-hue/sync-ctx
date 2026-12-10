@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { toggleBlockTagRpc } from "../shared/contracts";
 import { Badge, Banner, Button, Chip } from "./atoms";
-import { chipState, errorMessage, kindBadge, lineRange, queryKeys, toggleIntent, type Directive, type InspectResult } from "./format";
+import { blockTokenBadge, chipState, errorMessage, kindBadge, lineRange, queryKeys, toggleIntent, type Directive, type InspectResult } from "./format";
 import { MONO, type Theme } from "./styles";
 
 type Notice = { tone: "warn" | "danger"; text: string } | null;
@@ -82,6 +82,7 @@ export function BlocksPane({ theme, workspaceId, source, inspect, refetch }: { t
                 <Text numberOfLines={1} style={{ flex: 1, fontSize: 12, fontFamily: MONO, color: c.foregroundMuted }}>
                   {d.raw.trim()}
                 </Text>
+                {d.tokens !== undefined ? <Badge theme={theme} {...blockTokenBadge(d.tokens)} /> : null}
               </View>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                 {tags.map((tag) => {

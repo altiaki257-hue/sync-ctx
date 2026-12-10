@@ -16,8 +16,11 @@ export type InspectTarget = InspectResult["targets"][number];
 export type AgentStatus = RpcOutput<AgentStatusRpc>;
 export type BuildResult = RpcOutput<BuildRpc>;
 
-/** Mirrors the core's `cacheEligible` threshold: providers only cache prompt prefixes of at least 1024 tokens. */
+/** Fallback when the core does not report `stats.cacheMinTokens` (pre-0.3.0); mirrors the core's default. */
 export const CACHE_MIN_TOKENS = 1024;
+
+/** Per-block token count above which a block is flagged as a hotspot. */
+export const BLOCK_HOTSPOT_TOKENS = 800;
 
 export const queryKeys = {
   agentStatusOf: (workspaceId: string, agentId: string) => ["sync-ctx", workspaceId, "agent-status", agentId] as const,
@@ -167,8 +170,23 @@ export function budgetState(t: Pick<InspectTarget, "tokens" | "budget">): Budget
   return limit !== undefined ? { label: `within ${formatTokens(limit)}`, tone: "ok" } : null;
 }
 
-export function cacheLabel(t: Pick<InspectTarget, "sharedPrefixTokens" | "cacheEligible">): string {
-  return t.cacheEligible ? `${formatTokens(t.sharedPrefixTokens)} shared · eligible` : `${formatTokens(t.sharedPrefixTokens)} shared · below ${CACHE_MIN_TOKENS} min`;
+/** `minTokens` is the compile's `stats.cacheMinTokens`, which depends on the frontmatter `cache` model or override. */
+export function cacheLabel(t: Pick<InspectTarget, "sharedPrefixTokens" | "cacheEligible">, minTokens?: number): string {
+  const shared = `${formatTokens(t.sharedPrefixTokens)} shared`;
+  return t.cacheEligible ? `${shared} · eligible` : `${shared} · below ${minTokens ?? CACHE_MIN_TOKENS} min`;
+}
+
+export function blockTokenBadge(tokens: number): { label: string; tone: "muted" | "warn" } {
+  return { label: `${formatTokens(tokens)} tok`, tone: tokens > BLOCK_HOTSPOT_TOKENS ? "warn" : "muted" };
+}
+
+export const WARNINGS_SHOWN = 4;
+
+/** One line per compile warning, capped at `WARNINGS_SHOWN` plus a "+N more" tail. */
+export function warningLines(warnings: readonly InspectResult["warnings"][number][]): string[] {
+  const lines = warnings.slice(0, WARNINGS_SHOWN).map((w) => `${w.code}${w.target ? ` (${w.target})` : ""}${w.line ? ` L${w.line}` : ""}: ${w.message}`);
+  if (warnings.length > WARNINGS_SHOWN) lines.push(`+${warnings.length - WARNINGS_SHOWN} more`);
+  return lines;
 }
 
 export function buildSummary(r: Pick<BuildResult, "outRelDir" | "written" | "unchanged" | "removed">): string {

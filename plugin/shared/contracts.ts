@@ -39,6 +39,8 @@ const directive = z.object({
   depth: z.number(),
   parentId: z.string().nullable(),
   targets: z.array(z.string()),
+  /** Tokens this block owns directly (nested blocks count toward their own entry); absent from pre-0.3.0 cores. */
+  tokens: z.number().optional(),
 });
 
 const inspectTarget = z.object({
@@ -50,6 +52,8 @@ const inspectTarget = z.object({
   cacheEligible: z.boolean(),
   dedupedBlocks: z.number(),
   budget: budget.optional(),
+  /** Exact UTF-8 bytes of the leading preamble shared with at least one other target. */
+  prefixBytes: z.number().optional(),
   content: z.string(),
 });
 
@@ -64,6 +68,9 @@ const stats = z.object({
   cacheEligible: z.boolean(),
   dedupedBlocks: z.number(),
   untaggedLines: z.number(),
+  /** Active `cacheEligible` threshold after options/frontmatter/model-preset precedence. */
+  cacheMinTokens: z.number().optional(),
+  basePrefixTokens: z.number().optional(),
 });
 
 export const inspectResultSchema = z.object({
