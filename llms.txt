@@ -12,13 +12,14 @@
 - Deterministic output: rebuilding unchanged input is byte-identical; the manifest holds hashes, heading structure and optional `:Lx-Ly` ranges, never full prose.
 - Block deltas (`sync-ctx diff`), so mid-flight updates send only changed blocks; the Paseo plugin and the library (baseline with block text) narrow them to sha256-verified unit-level edits.
 
-## Measured on 0.3.0 (estimated tokens)
-- 4-agent demo (`test/fixtures/demo/team.ctx.md`): 3,092 -> 1,137 tokens (-63.2%).
-- `@include src/core/compiler.ts:outline`: 3,979 -> 320 tokens (-92.0%).
-- `@include src/core/compiler.ts#buildContext`: 3,979 -> 506 tokens (-87.3%).
+## Measured on `main`, after 0.3.0 (estimated tokens)
+npm 0.3.0 still counts frontmatter and directive lines in `master`, so its `stats` shows a larger baseline and a higher saving than these figures until the next release.
+- 4-agent demo (`test/fixtures/demo/team.ctx.md`), against the source without frontmatter and directive lines sent to every agent: 2,176 -> 1,137 tokens (-47.7%).
+- `@include src/core/compiler.ts:outline`: 4,096 -> 320 tokens (-92.2%).
+- `@include src/core/compiler.ts#buildContext`: 4,096 -> 506 tokens (-87.6%).
 - One-bullet edit in a 913-token block, as a unit edit: 913 -> 42 tokens (-95.4%).
 - 0 runtime npm deps in `sync-ctx/core`; 0 idle tokens and 0 MCP tool schemas added to Paseo agents.
-- 276 passing tests (203 core/CLI + 73 plugin); CI on Ubuntu and Windows, Node 24.
+- 279 passing tests (205 core/CLI + 74 plugin); CI on Ubuntu and Windows, Node 24.
 
 ## Non-goals
 - Not RAG, memory, or chat-history recovery (use Contextualise, Memorise, Context Mode; it composes with them).

@@ -115,10 +115,10 @@ test('pluggable tokenizer drives every count', (t) => {
   const r = compileSrc(t, src, { tokenizer: chars });
   assert.equal(r.targets[0]!.tokens, 'aaaa\n'.length);
   assert.equal(r.targets[1]!.tokens, 'bb\n'.length);
-  assert.equal(r.stats.masterTokens, src.length);
+  assert.equal(r.stats.masterTokens, 'aaaa\nbb\n'.length);
   assert.equal(r.stats.totalTokens, 8);
-  assert.equal(r.stats.tokensSaved, src.length * 2 - 8);
-  assert.equal(r.stats.savingsPct, Math.round(((src.length * 2 - 8) / (src.length * 2)) * 1000) / 10);
+  assert.equal(r.stats.tokensSaved, 8);
+  assert.equal(r.stats.savingsPct, 50);
 });
 
 test('master tokens count expanded includes, not the directive line', (t) => {
@@ -126,7 +126,8 @@ test('master tokens count expanded includes, not the directive line', (t) => {
   const body = 'z'.repeat(100);
   const src = `${fm('', '[a]')}<!-- @sync: a -->\n@include big.md\n<!-- @end -->\n`;
   const r = compileSrc(t, src, { tokenizer: chars }, { 'big.md': body });
-  assert.equal(r.stats.masterTokens, src.length - '@include big.md'.length + body.length);
+  // The body's only other content is the newline after the include line.
+  assert.equal(r.stats.masterTokens, body.length + '\n'.length);
 });
 
 test('cache prefix ratio and eligibility', (t) => {
@@ -152,7 +153,8 @@ test('demo fixture: token savings vs sending the master to every agent', (t) => 
   t.diagnostic(`demo: master=${s.masterTokens} x${s.targets} total=${s.totalTokens} saved=${s.tokensSaved} (${s.savingsPct}%) prefix=${s.sharedPrefixTokens}`);
   assert.equal(s.targets, 4);
   assert.equal(s.untaggedLines, 2);
-  assert.ok(s.savingsPct > 50, `savings ${s.savingsPct}%`);
+  // The figures README, llms.txt and llms-full.txt quote: 4 x 544 = 2176 broadcast vs 1137 sliced.
+  assert.deepEqual([s.masterTokens, s.totalTokens, s.tokensSaved, s.savingsPct], [544, 1137, 1039, 47.7]);
   for (const target of r.targets) {
     assert.ok(!target.content.includes('Maintainer scratch notes'), `${target.target} leaked untagged notes`);
     assert.ok(!target.content.includes('@sync'), `${target.target} leaked directives`);

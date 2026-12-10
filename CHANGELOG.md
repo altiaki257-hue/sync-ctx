@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - README opens with a worked example, quickstart and supported workflows; evaluation details moved below.
 - The multi-agent example assumes a 3000-token harness prefix (`cache.basePrefixTokens`, not measured),
   so its shared prefix counts as cache-eligible.
+- The `stats` baseline (`masterTokens`) no longer counts frontmatter or `@sync`/`@preamble`/`@end`
+  directive lines. No agent receives them, and counting them let extra config raise the saving without
+  any better slicing. Savings figures are therefore lower, and tiny sources can show negative savings
+  because the generated headers outweigh what slicing removes. Rebuilding unchanged input changes the
+  stats in `_ctx/manifest.json` (freshness checks are unaffected).
 
 ## [0.3.0] - 2026-12-10
 

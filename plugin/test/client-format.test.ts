@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { budgetState, cacheLabel, chipState, deltaText, formatTokens, lineRange, parseInjectBytes, parseSliceValue, pillLabel, selectSlice, sliceOptions, toggleIntent } from "../client/format";
+import { budgetState, cacheLabel, chipState, deltaText, formatTokenChange, formatTokens, lineRange, parseInjectBytes, parseSliceValue, pillLabel, selectSlice, sliceOptions, toggleIntent } from "../client/format";
 import { createVisibleRegistry, resolveWorkspace } from "../client/registry";
+
+test("a negative saving reads as a token increase, never a doubled sign", () => {
+  assert.deepEqual([47.7, -344.4, 0, -0.4].map(formatTokenChange), ["−48%", "+344%", "0%", "0%"]);
+});
 
 test("formatTokens / lineRange", () => {
   assert.deepEqual([0, 999, 1000, 1250, 9999, 12_400].map(formatTokens), ["0", "999", "1k", "1.3k", "10k", "12k"]);

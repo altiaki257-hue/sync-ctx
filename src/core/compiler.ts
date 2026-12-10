@@ -15,7 +15,7 @@ import { levelsMatch, resolveMembership, type Membership } from './parser.js';
 import { parseSource, type ParsedSource } from './source.js';
 import { commonLeadingPieces, estimateTokens, renderTarget, sha256, type RenderedTarget } from './optimize.js';
 import { diffManifest, type DiffResult } from './diff.js';
-import { resolveCacheMinTokens } from './frontmatter.js';
+import { resolveCacheMinTokens, splitFrontmatter } from './frontmatter.js';
 
 export { CACHE_MIN_TOKENS, CACHE_MODEL_PRESETS, resolveCacheMinTokens } from './frontmatter.js';
 export const MANIFEST_FILE = 'manifest.json';
@@ -152,7 +152,11 @@ export function compileWithInternals(sourcePath: string, options: CompileOptions
   }
 
   const includeDelta = doc.includes.reduce((s, u) => s + tokenizer(u.lines.join('\n')) - tokenizer(u.directive), 0);
-  const masterTokens = tokenizer(text) + includeDelta;
+  // Frontmatter and directive lines are compiler config that no agent needs, so counting them would let config inflate the saving.
+  const { body, bodyStartLine } = splitFrontmatter(text, file);
+  const directiveLines = new Set(doc.directives.flatMap((d) => [d.openLine, d.endLine]));
+  const masterText = body.filter((_, i) => !directiveLines.has(bodyStartLine + i)).join('\n');
+  const masterTokens = tokenizer(masterText) + includeDelta;
   const totalTokens = targets.reduce((s, t) => s + t.tokens, 0);
   const baseline = masterTokens * targets.length;
   const sharedSum = targets.reduce((s, t) => s + t.sharedPrefixTokens, 0);

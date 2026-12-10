@@ -17,14 +17,16 @@ test('build writes outputs and prints a compact table', (t) => {
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /^built 3 -> _ctx \(written 3, same 0, removed 0\)\n/);
   assert.match(r.out, /\na +\d+ +\d+% +written\n/);
-  assert.match(r.out, /saved \d+ \(\d+(\.\d)?%\)/);
+  // Negative: broadcasting this tiny body costs 3 x 6 tokens, less than the 80 the slices and their headers take.
+  assert.match(r.out, /\nmaster 6 tok x3 -> 80 tok, saved -62 \(-344\.4%\)/);
   assert.ok(r.out.split('\n').length <= 8, 'stdout stays short');
   assert.match(readFileSync(ws.path('_ctx/a.md'), 'utf8'), /^rules\n\n<!-- sync-ctx a [0-9a-f]{12} x\.ctx\.md -->\n\nalpha\n$/);
 });
 
 test('check reports freshness; diff reports block deltas as JSON', (t) => {
   const ws = workspace(t, { 'x.ctx.md': SRC });
-  assert.match(cli(ws.dir, 'check', 'x.ctx.md').out, /^ok 3 targets, \d+ tok, saved [\d.]+%; outputs missing\n$/);
+  // Negative for the same reason as in the build test: headers outweigh slicing on a source this small.
+  assert.match(cli(ws.dir, 'check', 'x.ctx.md').out, /^ok 3 targets, 80 tok, saved -344\.4%; outputs missing\n$/);
   cli(ws.dir, 'build', 'x.ctx.md');
   assert.match(cli(ws.dir, 'check', 'x.ctx.md').out, /outputs fresh/);
   ws.write('x.ctx.md', SRC.replace('alpha', 'alpha v2'));

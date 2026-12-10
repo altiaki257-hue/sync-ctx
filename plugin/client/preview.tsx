@@ -49,7 +49,7 @@ export function PreviewPane({
       {current ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 16, rowGap: 8 }}>
           <Metric theme={theme} label="Tokens" value={formatTokens(current.tokens)} />
-          <Metric theme={theme} label="Saved (all targets)" value={formatPct(inspect.stats.savingsPct)} tone="ok" />
+          <Metric theme={theme} label="Saved (all targets)" value={formatPct(inspect.stats.savingsPct)} tone={inspect.stats.savingsPct < 0 ? "warn" : "ok"} />
           <Metric theme={theme} label="Cache prefix (API split)" value={cacheLabel(current, inspect.stats.cacheMinTokens)} tone={current.cacheEligible ? "ok" : "muted"} />
           <Metric theme={theme} label="Deduped" value={String(current.dedupedBlocks)} />
           {budget ? <Metric theme={theme} label="Budget" value={budget.label} tone={budget.tone === "over" ? "danger" : budget.tone === "warn" ? "warn" : "ok"} /> : null}

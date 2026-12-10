@@ -5,7 +5,7 @@
 [![Node 24+](https://img.shields.io/badge/node-24%2B-brightgreen.svg)](package.json)
 [![Zero runtime deps](https://img.shields.io/badge/runtime%20deps-0-brightgreen.svg)](package.json)
 
-**Stop burning tokens on subagents:** compile one tagged spec into cache-aligned subagent briefs (prompt-cache eligible once the shared prefix clears the model minimum), with 63–95% fewer tokens in [our benchmarks](#agent-first-evaluation) (sliced briefs, outlines, library/plugin update deltas) and zero runtime deps.
+**Stop burning tokens on subagents:** compile one tagged spec into cache-aligned subagent briefs (prompt-cache eligible once the shared prefix clears the model minimum), with 48–95% fewer tokens in [our benchmarks](#agent-first-evaluation) (sliced briefs, outlines, library/plugin update deltas) and zero runtime deps.
 
 You write one `team.ctx.md`:
 
@@ -85,13 +85,14 @@ For unreleased `main`, install from GitHub with `npm install -g github:altiaki25
 
 **What it does:** one tagged `.ctx.md` -> deterministic per-subagent slices (`_ctx/<target>.md`); a byte-identical shared `@preamble` for prompt-cache prefix hits with model-aware thresholds; `@include path:outline` (MD/TS/JS/Py) and `@include path#symbol`; block-level update deltas (`sync-ctx diff`), narrowed to sha256-verified unit edits in the library and the optional thin Paseo plugin (auto-injection and a 1-tap queued `Send delta`); a read-only `audit` for token hotspots.
 
-**Measured on 0.3.0** (estimated tokens; `npm test` prints the demo, outline and delta figures):
-- 4-agent demo brief (`test/fixtures/demo/team.ctx.md`): **63.2% fewer input tokens** (3,092 -> 1,137 tok).
-- Structural outline (`@include src/core/compiler.ts:outline`): **92.0% fewer tokens** (3,979 -> 320 tok).
-- Exact symbol slice (`@include src/core/compiler.ts#buildContext`): **87.3% fewer tokens** (3,979 -> 506 tok, byte-exact verbatim leaf; `stats --no-header`).
+**Measured on `main`, after 0.3.0** (estimated tokens; `npm test` prints the demo, outline and delta figures):
+npm 0.3.0 still counts frontmatter and directive lines in `master`, so its `stats` shows a larger baseline and a higher saving than these figures until the next release.
+- 4-agent demo brief (`test/fixtures/demo/team.ctx.md`): **47.7% fewer input tokens** (2,176 -> 1,137 tok) than sending every agent the whole source without its frontmatter and directive lines.
+- Structural outline (`@include src/core/compiler.ts:outline`): **92.2% fewer tokens** (4,096 -> 320 tok).
+- Exact symbol slice (`@include src/core/compiler.ts#buildContext`): **87.6% fewer tokens** (4,096 -> 506 tok, byte-exact verbatim leaf; `stats --no-header`).
 - Mid-flight 1-bullet edit in a 913-tok block (`Send delta`, or `diffManifest` with a baseline that keeps block text): **95.4% fewer delta tokens** (913 -> 42 tok, sha256-verified unit edits). `sync-ctx diff` resends the whole changed block.
 - Overhead: 0 runtime npm dependencies in `sync-ctx/core`; 0 idle tokens and 0 MCP tool schemas added to Paseo agents (unselected agents are untouched).
-- Safety/tests: 276 passing automated tests (203 core/CLI + 73 plugin); CI on Ubuntu + Windows (Node 24); fail-closed path/ADS/8.3/symlink/secret/size boundaries ([SECURITY.md](SECURITY.md)).
+- Safety/tests: 279 passing automated tests (205 core/CLI + 74 plugin); CI on Ubuntu + Windows (Node 24); fail-closed path/ADS/8.3/symlink/secret/size boundaries ([SECURITY.md](SECURITY.md)).
 
 **Worth adding if:** you dispatch 2+ subagents/lanes sharing overlapping rules/specs/contracts, want shared prompt-cache prefixes without rewriting briefs N times, or want minimal mid-flight delta updates instead of resending full docs.
 
@@ -186,12 +187,14 @@ sync-ctx audit team.ctx.md            # read-only: hotspots, duplicates, unused 
   --out <dir> --root <dir> --json --no-compact --no-header --strict --relax-budgets
 ```
 
+npm 0.3.0 still counts frontmatter and directive lines in `master`, so its `stats` shows a larger baseline and a higher saving than these figures until the next release.
+
 ```text
 $ sync-ctx stats test/fixtures/demo/team.ctx.md
 target    tok  blocks  prefix  ratio  dedup  budget
 planner   253       3      78  31%        0  s4000
 ...
-master 773 tok x4 -> 1137 tok, saved 1955 (63.2%) | cache prefix 78 tok (below 1024 min) | dedup 0 | untagged 2
+master 544 tok x4 -> 1137 tok, saved 1039 (47.7%) | cache prefix 78 tok (below 1024 min) | dedup 0 | untagged 2
 ```
 
 The [multi-agent example](examples/multi-agent-team/) sets `cache: { model: opus-5.5, basePrefixTokens: 3000 }`.
@@ -203,7 +206,7 @@ $ sync-ctx stats examples/multi-agent-team/team.ctx.md
 target    tok  blocks  prefix  ratio  dedup  budget
 planner   225       3      83  37%        0  s800/h1500
 ...
-master 820 tok x4 -> 1305 tok, saved 1975 (60.2%) | cache prefix 83 tok + base 3000 (eligible) | dedup 0 | untagged 0
+master 523 tok x4 -> 1305 tok, saved 787 (37.6%) | cache prefix 83 tok + base 3000 (eligible) | dedup 0 | untagged 0
 ```
 
 Exit codes: 0 ok, 1 compile/IO error (stderr `error: file:line: ...`), 2 usage, 3 stale

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { Banner, Button, Chip, Segmented } from "./atoms";
 import { BlocksPane } from "./blocks";
 import { useInspect, useSourceList, useWatchWorkspace } from "./data";
-import { errorMessage, formatPct, formatTokens, kindBadge, warningLines, type InspectResult } from "./format";
+import { errorMessage, formatTokenChange, formatTokens, kindBadge, warningLines, type InspectResult } from "./format";
 import { PreviewPane } from "./preview";
 import { useRegisterVisible, type VisibleRegistry } from "./registry";
 import { MONO, type Theme } from "./styles";
@@ -58,7 +58,7 @@ export function createPanel(registry: VisibleRegistry) {
               <Chip
                 key={s.relPath}
                 theme={theme}
-                label={s.error ? `${s.relPath} · error` : `${s.relPath} · ${formatTokens(s.totalTokens)} · −${formatPct(s.savingsPct)}`}
+                label={s.error ? `${s.relPath} · error` : `${s.relPath} · ${formatTokens(s.totalTokens)} · ${formatTokenChange(s.savingsPct)}`}
                 tone={s.error ? "danger" : "accent"}
                 selected={s.relPath === source}
                 onPress={() => setState({ ...state, source: s.relPath, target: null })}

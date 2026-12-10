@@ -43,6 +43,13 @@ export function formatPct(n: number): string {
   return `${Math.round(n)}%`;
 }
 
+/** A saving as the change in tokens: "−48%" when slicing saves, "+12%" when the slices cost more than the source. */
+export function formatTokenChange(savingsPct: number): string {
+  const r = Number.isFinite(savingsPct) ? Math.round(savingsPct) : 0;
+  if (r === 0) return "0%";
+  return r > 0 ? `−${r}%` : `+${-r}%`;
+}
+
 export function lineRange(d: Pick<Directive, "openLine" | "endLine">): string {
   return d.endLine > d.openLine ? `L${d.openLine}–L${d.endLine}` : `L${d.openLine}`;
 }

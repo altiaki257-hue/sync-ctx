@@ -108,6 +108,7 @@ export interface TargetOutput {
 
 export interface CompileStats {
   targets: number;
+  /** Full-broadcast baseline per target: the source body with includes expanded, without frontmatter or directive lines. */
   masterTokens: number;
   totalTokens: number;
   tokensSaved: number;

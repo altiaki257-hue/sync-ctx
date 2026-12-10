@@ -151,12 +151,14 @@ Requires Paseo 0.20.2+; tested on Windows only. See plugin/OVERVIEW.md.
 - Caps: 512 KiB per file, 2 MiB cumulative expansion, include depth 8, no cycles.
 - Compile errors write nothing. The core has no network access. Details and private reporting: SECURITY.md.
 
-## Measured on 0.3.0 (estimated tokens)
+## Measured on `main`, after 0.3.0 (estimated tokens)
+npm 0.3.0 still counts frontmatter and directive lines in `master`, so its `stats` shows a larger baseline and a higher saving than these figures until the next release.
+
 | Case | Tokens | Saving |
 |---|---|---|
-| 4-agent demo `test/fixtures/demo/team.ctx.md`: whole source to each agent vs slices | 3,092 -> 1,137 | 63.2% |
-| `src/core/compiler.ts:outline` vs whole-file include | 3,979 -> 320 | 92.0% |
-| `src/core/compiler.ts#buildContext` vs whole-file include | 3,979 -> 506 | 87.3% |
+| 4-agent demo `test/fixtures/demo/team.ctx.md`: source without frontmatter and directive lines to each agent vs slices | 2,176 -> 1,137 | 47.7% |
+| `src/core/compiler.ts:outline` vs whole-file include | 4,096 -> 320 | 92.2% |
+| `src/core/compiler.ts#buildContext` vs whole-file include | 4,096 -> 506 | 87.6% |
 | One-bullet edit in a 913-token block: unit edit vs whole block (library baseline) | 913 -> 42 | 95.4% |
 
 `npm test` prints the demo, outline and delta rows. The symbol row is `sync-ctx stats --no-header` on a source that holds only that include. The `compiler.ts` rows move when that file changes.

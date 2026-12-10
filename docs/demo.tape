@@ -1,8 +1,8 @@
 # Render from the repository root, with vhs, bash and `sync-ctx` on PATH:
 #   npm install && npm link && vhs docs/demo.tape      (writes docs/demo.gif; keep it under 1 MB)
 # The demo edits a temporary copy of examples/, so the working tree stays clean.
-# It uses examples/multi-agent-team (4 agents, assumed base prefix), which shows ~60.2%;
-# the README headline 63.2% comes from test/fixtures/demo.
+# It uses examples/multi-agent-team (4 agents, assumed base prefix), which shows ~37.6%;
+# the README demo figure 47.7% comes from test/fixtures/demo.
 Output docs/demo.gif
 
 Require sync-ctx
