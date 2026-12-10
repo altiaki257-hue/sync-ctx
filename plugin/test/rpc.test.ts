@@ -87,7 +87,8 @@ test("A2 stale guard: concurrent writer's bytes survive, before and after compil
 });
 
 test("A3 compile-before-swap: hard budget / bad tag / bad directive reject with identical bytes and no temp files", async () => {
-  const src = FIXTURE.replace("targets: [a, b]", "targets: [a, b]\nbudgets:\n  b: { hard: 50 }");
+  // Calibrated counts: target b is 33 tokens before the edit and 39 after it, so 36 lets the setup compile and the edit fail.
+  const src = FIXTURE.replace("targets: [a, b]", "targets: [a, b]\nbudgets:\n  b: { hard: 36 }");
   const f = makeWorkspace(src);
   try {
     const svc = new SyncCtxService();

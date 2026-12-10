@@ -89,11 +89,26 @@ function SlicePopover({ theme, workspaceId, agentId, close }: PluginComposerPill
         {raced && canSend ? <Banner theme={theme} tone="warn" onDismiss={() => setRaced(false)}>The slice changed again before it was sent. Review the updated delta, then send it.</Banner> : null}
         {s ? <StatusRows status={s} selected={sel?.value ?? null} color={c.foreground} muted={c.foregroundMuted} /> : null}
         {s?.notice ? <Banner theme={theme} tone={s.status === "error" ? "danger" : "warn"}>{s.notice}</Banner> : null}
+        {s?.warnings?.length ? (
+          <View style={{ gap: 2 }}>
+            {s.warnings.map((w, i) => (
+              <Text key={`w${i}`} style={{ fontSize: 12, color: c.statusWarning }}>
+                {w.line !== undefined ? `L${w.line} · ` : ""}
+                {w.message}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+        {s?.reopenRecommended ? <Text style={{ fontSize: 12, color: c.foregroundMuted }}>Reopen recommended: the superseded updates now outweigh a fresh slice.</Text> : null}
         {s?.blocks ? (
           <View style={{ gap: 4 }}>
             {s.blocks.added.map((b) => <BlockLine key={`a${b.key}`} sign="+" name={b.key} tokens={b.tokens} color={c.statusSuccess} text={c.foreground} />)}
             {s.blocks.modified.map((b) => <BlockLine key={`m${b.key}`} sign="~" name={b.key} tokens={b.tokens} color={c.statusWarning} text={c.foreground} />)}
             {s.blocks.removed.map((k) => <BlockLine key={`r${k}`} sign="−" name={k} color={c.statusDanger} text={c.foreground} />)}
+            {(s.blocks.moved ?? []).map((m) => <BlockLine key={`v${m.fromKey}>${m.toKey}`} sign="→" name={`${m.fromKey} → ${m.toKey}`} color={c.foregroundMuted} text={c.foreground} />)}
+            {(s.blocks.headingChanges ?? []).map((h, i) => (
+              <BlockLine key={`h${i}`} sign="#" name={`${h.kind}: ${h.before ?? "(none)"} → ${h.after ?? "(none)"}`} color={c.foregroundMuted} text={c.foreground} />
+            ))}
           </View>
         ) : null}
       </ScrollView>

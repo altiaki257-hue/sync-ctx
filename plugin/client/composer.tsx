@@ -2,7 +2,7 @@ import { useComposer, type PluginClientContext, type PluginComposer } from "@get
 import { Select, useToast } from "@getpaseo/plugin/client/ui";
 import { SLICE_KEY } from "../shared/contracts";
 import { useSourceList } from "./data";
-import { errorMessage, hasSources, NO_SLICE, sliceOptions } from "./format";
+import { errorMessage, hasSources, NO_SLICE, selectSlice, sliceOptions } from "./format";
 import { resolveWorkspace, useVisibleEntries, type VisibleRegistry } from "./registry";
 
 // No effects here: Paseo's overflow sheet mounts a second instance, and both share the list query cache.
@@ -20,7 +20,8 @@ function SlicePickerFor({ workspaceId, composer }: { workspaceId: string; compos
   const list = useSourceList(workspaceId);
   const toast = useToast();
   if (!hasSources(list.data)) return null;
-  const raw = composer.agent.metadata[SLICE_KEY];
+  const labels = (composer.agent as { labels?: Readonly<Record<string, string>> }).labels;
+  const raw = selectSlice(composer.agent.metadata, labels);
   const current = typeof raw === "string" && raw !== "" ? raw : null;
   return (
     <Select

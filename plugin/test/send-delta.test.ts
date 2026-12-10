@@ -50,7 +50,7 @@ test("send-delta: queues the exact delta once, advances the baseline, and the ne
     assert.equal(out.status, "sent");
     assert.equal(rec.sent.length, 1);
     assert.equal(rec.sent[0]!.agentId, "ag1");
-    const expected = `[sync-ctx delta: docs/team.ctx.md#a ${detailed.injectedSha} -> ${sha}]\n\n## Changed: body:Alpha#0\nalpha changed\n`;
+    const expected = `[sync-ctx delta: docs/team.ctx.md#a ${detailed.injectedSha} -> ${sha}]\nThese updates supersede the matching sections in the injected sync-ctx slice.\n\n## Changed: body:Alpha#0\nPrevious:\n\`\`\`\nalpha only\n\`\`\`\nUpdated:\n\`\`\`\nalpha changed\n\`\`\`\n`;
     assert.equal(rec.sent[0]!.message, expected);
     // Copy delta (client) and Send delta (server) must produce the identical message.
     assert.equal(deltaText(detailed), expected);

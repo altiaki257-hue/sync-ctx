@@ -1,12 +1,12 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import { SyncCtxError, buildContext, compileContext, diffManifest, type CompileResult } from "sync-ctx/core";
+import { SyncCtxError, buildContext, compileContext, diffManifest, type CompileResult, type TargetDelta } from "sync-ctx/core";
 import type { agentStatusRpc, buildRpc, inspectRpc, listRpc, syncCtxSendDelta, toggleBlockTagRpc } from "../shared/contracts";
 import { formatDeltaText } from "../shared/deltaFormat";
 import { DEFAULT_INJECT_BYTES } from "../shared/settings";
-import { BaselineStore, targetManifest } from "./baseline";
-import { discoverSources } from "./discovery";
+import { BaselineStore, sliceWarnings, targetManifest } from "./baseline";
+import { discoverSourcesWithMeta } from "./discovery";
 import { PluginRpcError, errnoCode, fsFailure } from "./errors";
 import { inspectText, sha12 } from "./inspectView";
 import { KeyedMutex } from "./mutex";
@@ -41,7 +41,27 @@ const matchesSha = (current: string, expected: string): boolean => {
   return cur === exp || (exp.length === 12 && cur.startsWith(exp));
 };
 
-const changedBlock = (b: { key: string; tokens: number; text: string }, detail?: boolean) => ({ key: b.key, tokens: b.tokens, ...(detail ? { text: b.text } : {}) });
+const changedBlock = (b: { key: string; tokens: number; text: string; previousText?: string }, detail?: boolean) => ({
+  key: b.key,
+  tokens: b.tokens,
+  ...(detail ? { text: b.text } : {}),
+  ...(detail && b.previousText !== undefined ? { previousText: b.previousText } : {}),
+});
+
+/** Q18: everything a delta carries besides added/modified blocks; withdrawn texts only travel with `detail`. */
+const deltaExtras = (delta: TargetDelta, detail?: boolean) => ({
+  removedBlocks: (delta.removedBlocks ?? delta.removed.map((key): { key: string; text?: string } => ({ key }))).map((r) => (detail && r.text !== undefined ? { key: r.key, text: r.text } : { key: r.key })),
+  moved: delta.moved.map((m) => ({ fromKey: m.fromKey, toKey: m.toKey })),
+  headingChanges: delta.headingChanges.map((h) => ({ kind: h.kind, ...(h.before !== undefined ? { before: h.before } : {}), ...(h.after !== undefined ? { after: h.after } : {}) })),
+});
+
+const changeCount = (d: TargetDelta): number => d.added.length + d.modified.length + d.removed.length + d.moved.length + d.headingChanges.length;
+
+/**
+ * O1: an agent with a live session would replay its history on a reopen, so any history makes the delta the
+ * preferred update (`resend` stays false); its exact size does not matter here.
+ */
+const LIVE_SESSION = { historyTokens: 1 };
 
 const describe = (err: unknown): string => (err instanceof SyncCtxError ? `${err.code}: ${err.message}` : err instanceof Error ? err.message : String(err));
 
@@ -97,8 +117,10 @@ export class SyncCtxService {
 
   async list(resolver: WorkspaceResolver, input: RpcInput<typeof listRpc>): Promise<RpcOutput<typeof listRpc>> {
     const root = await resolveWorkspaceRoot(resolver, input.workspaceId);
+    const { sources, truncated } = discoverSourcesWithMeta(root);
     return {
-      sources: discoverSources(root).map((d) => {
+      ...(truncated ? { truncated: true } : {}),
+      sources: sources.map((d) => {
         try {
           const c = compileContext(d.abs, { root });
           return {
@@ -134,7 +156,7 @@ export class SyncCtxService {
     const source = resolveSource(root, input.source);
     return toggleBlockTag(
       this.mutex,
-      { root, source, expectSha: input.expectSha, line: input.line, expectRaw: input.expectRaw, tag: input.tag, enabled: input.enabled },
+      { root, source, expectSha: input.expectSha, line: input.line, expectRaw: input.expectRaw, tag: input.tag, enabled: input.enabled, allowSideEffects: input.allowSideEffects === true },
       this.toggleSeams,
     );
   }
@@ -171,38 +193,51 @@ export class SyncCtxService {
         return { status: "none" };
       case "busy":
         return { status: "busy", source: entry.source, target: entry.target };
+      case "disabled":
+        return { status: "disabled", source: entry.source, target: entry.target };
       case "error":
-        return { status: "error", ...(entry.source ? { source: entry.source } : {}), ...(entry.target ? { target: entry.target } : {}), notice: entry.notice };
+        return { status: "error", ...(entry.source ? { source: entry.source } : {}), ...(entry.target ? { target: entry.target } : {}), code: entry.code, notice: entry.notice };
       case "injected":
         break;
     }
 
     const base = { source: entry.source, target: entry.target };
+    // The agent still holds its injected slice when the source breaks later, unlike a baseline error (never injected).
+    const held = { ...base, tokens: entry.tokens, injectedSha: sha12(entry.sha) };
     let compiled: CompileResult;
     try {
-      compiled = compileContext(resolveSource(root, entry.source).abs, { root });
+      compiled = compileContext(resolveSource(root, entry.source).abs, { root, budgetTargets: [entry.target] });
     } catch (err) {
       if (errnoCode(err) === "EBUSY" || errnoCode(err) === "EPERM") return { status: "busy", ...base };
       const notice = err instanceof SyncCtxError ? `[sync-ctx] error (${err.code}): ${err.file ?? entry.source}${err.line ? `:${err.line}` : ""}` : `[sync-ctx] source unavailable: ${entry.source}`;
-      return { status: "error", ...base, notice: notice.slice(0, 200) };
+      return { status: "error", ...held, notice: notice.slice(0, 200) };
     }
     const current = compiled.targets.find((t) => t.target === entry.target);
-    if (!current) return { status: "error", ...base, notice: `[sync-ctx] target no longer exists: ${entry.target}`.slice(0, 200) };
+    if (!current) return { status: "error", ...held, notice: `[sync-ctx] target no longer exists: ${entry.target}`.slice(0, 200) };
 
-    const common = { ...base, tokens: entry.tokens, injectedSha: sha12(entry.sha), currentSha: sha12(current.sha) };
-    if (current.sha === entry.sha) return { status: "fresh", ...common };
-    const delta = diffManifest(entry.manifest, compiled).targets.find((t) => t.target === entry.target);
+    const common = {
+      ...base,
+      tokens: entry.tokens,
+      injectedSha: sha12(entry.sha),
+      currentSha: sha12(current.sha),
+      supersededTokens: entry.supersededTokens,
+      ...(entry.warnings.length > 0 ? { warnings: entry.warnings } : {}),
+    };
+    if (current.sha === entry.sha) return { status: "fresh", ...common, reopenRecommended: entry.supersededTokens > current.tokens };
+    const delta = diffManifest(entry.manifest, compiled, undefined, LIVE_SESSION).targets.find((t) => t.target === entry.target);
     return {
       status: "stale",
       ...common,
       ...(delta
         ? {
             deltaTokens: Math.min(delta.deltaTokens, delta.fullTokens),
-            changedBlocks: delta.added.length + delta.modified.length + delta.removed.length,
+            changedBlocks: delta.added.length + delta.modified.length + delta.removed.length + delta.moved.length,
+            reopenRecommended: entry.supersededTokens + delta.deltaTokens > current.tokens,
             blocks: {
               added: delta.added.map((b) => changedBlock(b, input.detail)),
               modified: delta.modified.map((b) => changedBlock(b, input.detail)),
               removed: delta.removed,
+              ...deltaExtras(delta, input.detail),
             },
           }
         : {}),
@@ -223,7 +258,7 @@ export class SyncCtxService {
 
       let compiled: CompileResult;
       try {
-        compiled = compileContext(resolveSource(root, entry.source).abs, { root });
+        compiled = compileContext(resolveSource(root, entry.source).abs, { root, budgetTargets: [entry.target] });
       } catch (err) {
         if (err instanceof SyncCtxError) throw new PluginRpcError("COMPILE_ERROR", err.message, err.code);
         throw fsFailure(err, entry.source);
@@ -234,8 +269,9 @@ export class SyncCtxService {
       if (current.sha === entry.sha) return { status: "unchanged" as const };
       if (!matchesSha(current.sha, input.expectedCurrentSha)) return { status: "stale" as const, currentSha: sha12(current.sha) };
 
-      const delta = diffManifest(entry.manifest, compiled).targets.find((t) => t.target === entry.target);
-      if (!delta || delta.added.length + delta.modified.length + delta.removed.length === 0) {
+      const delta = diffManifest(entry.manifest, compiled, undefined, LIVE_SESSION).targets.find((t) => t.target === entry.target);
+      // A heading-only change (level, rename) is a real delta: refusing it would force a cache-busting reopen.
+      if (!delta || changeCount(delta) === 0) {
         throw new PluginRpcError("EMPTY_DELTA", "the slice changed without block-level changes; reopen the agent to re-inject it");
       }
       const message = formatDeltaText({
@@ -246,6 +282,7 @@ export class SyncCtxService {
         added: delta.added,
         modified: delta.modified,
         removed: delta.removed,
+        ...deltaExtras(delta, true),
       });
       const limit = (await env.settings())?.maxInjectBytes ?? DEFAULT_INJECT_BYTES;
       const size = Buffer.byteLength(message, "utf8");
@@ -258,7 +295,12 @@ export class SyncCtxService {
         throw new PluginRpcError("SEND_FAILED", "could not queue the delta for the agent; it is still stale");
       }
 
-      this.baseline.advance(input.agentId, entry, { sha: current.sha, tokens: current.tokens, manifest: targetManifest(compiled, entry.target) });
+      this.baseline.advance(
+        input.agentId,
+        entry,
+        { sha: current.sha, tokens: current.tokens, manifest: targetManifest(compiled, entry.target), warnings: sliceWarnings(compiled, entry.target) },
+        delta.deltaTokens,
+      );
       return { status: "sent" as const, sentTokens: Math.min(delta.deltaTokens, delta.fullTokens), newSha: sha12(current.sha) };
     });
   }

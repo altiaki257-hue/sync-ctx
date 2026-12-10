@@ -4,24 +4,34 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { toggleBlockTagRpc } from "../shared/contracts";
-import { Badge, Banner, Chip } from "./atoms";
+import { Badge, Banner, Button, Chip } from "./atoms";
 import { chipState, errorMessage, kindBadge, lineRange, queryKeys, toggleIntent, type Directive, type InspectResult } from "./format";
 import { MONO, type Theme } from "./styles";
 
 type Notice = { tone: "warn" | "danger"; text: string } | null;
+
+type ToggleRequest = { d: Directive; tag: string; enabled: boolean; allowSideEffects?: boolean };
+type SideEffect = { id: string; openLine: number; added: string[]; removed: string[] };
 
 export function BlocksPane({ theme, workspaceId, source, inspect, refetch }: { theme: Theme; workspaceId: string; source: string; inspect: InspectResult; refetch: () => void }) {
   const c = theme.colors;
   const qc = useQueryClient();
   const toggle = useRpc(toggleBlockTagRpc);
   const [notice, setNotice] = useState<Notice>(null);
+  const [sideEffects, setSideEffects] = useState<{ request: ToggleRequest; affected: SideEffect[] } | null>(null);
   const tags = inspect.frontmatter.targets;
 
   // Not optimistic: the card only changes when the server returns the re-inspected file.
   const mutation = useMutation({
-    mutationFn: (v: { d: Directive; tag: string }) =>
-      toggle({ workspaceId, source, expectSha: inspect.rawSha, line: v.d.openLine, expectRaw: v.d.raw, tag: v.tag, enabled: toggleIntent(v.d, v.tag) }),
-    onSuccess: (res) => {
+    mutationFn: (v: ToggleRequest) =>
+      toggle({ workspaceId, source, expectSha: inspect.rawSha, line: v.d.openLine, expectRaw: v.d.raw, tag: v.tag, enabled: v.enabled, allowSideEffects: v.allowSideEffects }),
+    onSuccess: (res, v) => {
+      if (res.status === "side-effects") {
+        setNotice(null);
+        setSideEffects({ request: v, affected: res.affected });
+        return;
+      }
+      setSideEffects(null);
       if (res.status === "stale") {
         setNotice({ tone: "warn", text: "The file changed on disk before this edit, so nothing was written. Reloaded the latest version; tap the tag again." });
         refetch();
@@ -39,6 +49,19 @@ export function BlocksPane({ theme, workspaceId, source, inspect, refetch }: { t
       {notice ? (
         <Banner theme={theme} tone={notice.tone} onDismiss={() => setNotice(null)}>
           {notice.text}
+        </Banner>
+      ) : null}
+      {sideEffects ? (
+        <Banner theme={theme} tone="warn" onDismiss={() => setSideEffects(null)}>
+          <View style={{ gap: 6 }}>
+            <Text style={{ fontSize: 13, color: c.foreground }}>This edit would also change the tags of other blocks, which the tag requires:</Text>
+            {sideEffects.affected.map((a) => (
+              <Text key={a.id} style={{ fontSize: 12, fontFamily: MONO, color: c.foreground }}>
+                {`L${a.openLine}  ${[...a.added.map((t) => `+${t}`), ...a.removed.map((t) => `−${t}`)].join(" ")}`}
+              </Text>
+            ))}
+            <Button theme={theme} label="Apply anyway" disabled={mutation.isPending} onPress={() => mutation.mutate({ ...sideEffects.request, allowSideEffects: true })} />
+          </View>
         </Banner>
       ) : null}
       {inspect.directives.length === 0 ? (
@@ -72,7 +95,7 @@ export function BlocksPane({ theme, workspaceId, source, inspect, refetch }: { t
                       strike={s.excluded}
                       disabled={mutation.isPending}
                       accessibilityLabel={`${tag}: ${s.member ? "included" : "excluded"}${s.member && !s.explicit ? " (inherited)" : ""}. Tap to ${s.member ? "remove" : "add"} it`}
-                      onPress={() => mutation.mutate({ d, tag })}
+                      onPress={() => mutation.mutate({ d, tag, enabled: toggleIntent(d, tag) })}
                     />
                   );
                 })}

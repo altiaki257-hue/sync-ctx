@@ -41,7 +41,11 @@ test("pillLabel covers every status and pending selections", () => {
   assert.equal(pillLabel(undefined, null), null);
   assert.equal(pillLabel({ status: "fresh", ...base, tokens: 1500 }, "a.ctx.md#x"), "x · 1.5k tok");
   assert.equal(pillLabel({ status: "stale", ...base, deltaTokens: 42 }, "a.ctx.md#x"), "x · stale (+42 tok)");
-  assert.equal(pillLabel({ status: "error", ...base, notice: "n" }, "a.ctx.md#x"), "x · slice error");
+  assert.equal(pillLabel({ status: "error", ...base, notice: "n" }, "a.ctx.md#x"), "x · not injected");
+  // The agent still holds an earlier slice when the server knows its sha, so the error is about that slice.
+  assert.equal(pillLabel({ status: "error", ...base, injectedSha: "111", notice: "n" }, "a.ctx.md#x"), "x · slice error");
+  assert.equal(pillLabel({ status: "disabled", ...base }, "a.ctx.md#x"), "x · auto-inject off");
+  assert.equal(pillLabel({ status: "disabled", ...base }, null), null);
   assert.equal(pillLabel({ status: "busy", ...base }, "a.ctx.md#x"), "x · busy");
   assert.equal(pillLabel({ status: "unknown" }, "a.ctx.md#y"), "y · applies next open");
   assert.equal(pillLabel({ status: "fresh", ...base, tokens: 1 }, "a.ctx.md#y"), "y · applies next open");
@@ -72,7 +76,7 @@ test("deltaText lists added/changed/removed blocks with their text", () => {
   };
   assert.equal(
     deltaText(s),
-    "[sync-ctx delta: a.ctx.md#x 111 -> 222]\n\n## Added: body:New#0\nnew text\n\n## Changed: body:Alpha#0\nalpha changed\n\n## Removed: body:Old#0\n",
+    "[sync-ctx delta: a.ctx.md#x 111 -> 222]\nThese updates supersede the matching sections in the injected sync-ctx slice.\n\n## Added: body:New#0\n```\nnew text\n```\n\n## Changed: body:Alpha#0\n```\nalpha changed\n```\n\n## Removed: body:Old#0\n",
   );
   assert.equal(deltaText({ status: "fresh" }), "");
 });

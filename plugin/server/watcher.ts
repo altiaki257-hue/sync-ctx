@@ -1,4 +1,4 @@
-import { lstatSync } from "node:fs";
+import { statSync } from "node:fs";
 import path from "node:path";
 import { inspectContext } from "sync-ctx/core";
 import { discoverSources, type DiscoveredSource } from "./discovery";
@@ -19,8 +19,8 @@ interface RootWatch {
   /** Listener -> optional callback run when the watch is closed from outside (closeRoot/closeAll), not on unsubscribe. */
   listeners: Map<(event: WatchEvent) => void, (() => void) | undefined>;
   timer: ReturnType<typeof setInterval>;
-  /** Per source: the files whose stats make up its signature, and that signature. */
-  tracked: Map<string, { deps: string[]; sig: string }>;
+  /** Per source: the files whose stats make up its signature, that signature, and the inspect error if it is broken. */
+  tracked: Map<string, Tracked>;
   pending: Set<string>;
   pendingTicks: number;
   lastError: string | undefined;
@@ -29,9 +29,17 @@ interface RootWatch {
 const DEFAULT_INTERVAL_MS = 1500;
 const MAX_DEFER_TICKS = 4;
 
+interface Tracked {
+  deps: string[];
+  sig: string;
+  error: string | undefined;
+}
+
+// Dependency paths are root-relative POSIX from the core; anything else is not a file this root owns.
 function statSig(root: string, rel: string): string {
+  if (path.isAbsolute(rel) || rel.split("/").includes("..")) return "invalid";
   try {
-    const st = lstatSync(path.join(root, ...rel.split("/")));
+    const st = statSync(path.join(root, ...rel.split("/")));
     return `${st.size}:${st.mtimeMs}`;
   } catch {
     return "missing";
@@ -185,17 +193,28 @@ export class WatcherHub {
     }
     for (const { rel, abs } of found) {
       const prev = w.tracked.get(rel);
-      const sig = (deps: string[]): string => deps.map((d) => statSig(w.root, d)).join("|");
-      if (prev && sig(prev.deps) === prev.sig) continue;
-      let deps = [rel];
-      try {
-        deps = inspectContext(abs, { root: w.root }).dependencies;
-      } catch {
-        // A source that does not parse is still watched by its own stats until it is fixed.
-      }
-      w.tracked.set(rel, { deps, sig: sig(deps) });
-      if (report) changed.push(rel);
+      // A broken source is re-inspected every scan: its missing include may be created, which changes no stat it tracks.
+      if (prev && prev.error === undefined && this.sigOf(w.root, prev.deps) === prev.sig) continue;
+      const next = this.inspect(w.root, rel, abs);
+      w.tracked.set(rel, next);
+      const same = prev !== undefined && prev.sig === next.sig && prev.error === next.error && prev.deps.join("\n") === next.deps.join("\n");
+      if (!same && report) changed.push(rel);
     }
     return changed;
+  }
+
+  private inspect(root: string, rel: string, abs: string): Tracked {
+    let deps = [rel];
+    let error: string | undefined;
+    try {
+      deps = inspectContext(abs, { root }).dependencies;
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+    return { deps, sig: this.sigOf(root, deps), error };
+  }
+
+  private sigOf(root: string, deps: string[]): string {
+    return deps.map((d) => statSig(root, d)).join("|");
   }
 }

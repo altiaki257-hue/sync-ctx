@@ -94,6 +94,8 @@ export const listRpc = defineRpc({
         error: z.string().optional(),
       }),
     ),
+    /** Present (true) when discovery hit its file or entry cap, so `sources` may be incomplete. */
+    truncated: z.boolean().optional(),
   }),
 });
 
@@ -113,10 +115,19 @@ export const toggleBlockTagRpc = defineRpc({
     expectRaw: z.string(),
     tag: z.string().min(1).max(64),
     enabled: z.boolean(),
+    /** Q11: also write the edit when it changes other directives' targets (through `requires`). Default false. */
+    allowSideEffects: z.boolean().optional(),
   }),
   output: z.discriminatedUnion("status", [
     z.object({ status: z.literal("ok"), rawSha: z.string(), inspect: inspectResultSchema }),
     z.object({ status: z.literal("stale"), currentSha: z.string() }),
+    // Nothing was written: the edit would also change the targets of the `affected` directives.
+    z.object({
+      status: z.literal("side-effects"),
+      ok: z.literal(false),
+      reason: z.literal("side-effects"),
+      affected: z.array(z.object({ id: z.string(), openLine: z.number(), added: z.array(z.string()), removed: z.array(z.string()) })),
+    }),
   ]),
 });
 
@@ -133,14 +144,15 @@ export const buildRpc = defineRpc({
   }),
 });
 
-const changedBlock = z.object({ key: z.string(), tokens: z.number(), text: z.string().optional() });
+const changedBlock = z.object({ key: z.string(), tokens: z.number(), text: z.string().optional(), previousText: z.string().optional() });
 
 export const agentStatusRpc = defineRpc({
   name: "sync-ctx.agent-status",
-  // `detail` adds block texts to `blocks` (for copying the delta); without it only keys and token counts travel.
+  // `detail` adds block texts (`text`, `previousText`, removed text) to `blocks` (for copying the delta); without it
+  // only keys and token counts travel.
   input: z.object({ workspaceId, agentId: z.string().min(1).max(256), detail: z.boolean().optional() }),
   output: z.object({
-    status: z.enum(["none", "unknown", "fresh", "stale", "error", "busy"]),
+    status: z.enum(["none", "unknown", "fresh", "stale", "error", "busy", "disabled"]),
     source: z.string().optional(),
     target: z.string().optional(),
     tokens: z.number().optional(),
@@ -153,9 +165,19 @@ export const agentStatusRpc = defineRpc({
         added: z.array(changedBlock),
         modified: z.array(changedBlock),
         removed: z.array(z.string()),
+        removedBlocks: z.array(z.object({ key: z.string(), text: z.string().optional() })).optional(),
+        moved: z.array(z.object({ fromKey: z.string(), toKey: z.string() })).optional(),
+        headingChanges: z.array(z.object({ kind: z.string(), before: z.string().optional(), after: z.string().optional() })).optional(),
       })
       .optional(),
     notice: z.string().optional(),
+    /** Why the hook did not inject the selected slice (baseline error only). */
+    code: z.string().optional(),
+    warnings: z.array(z.object({ code: z.string(), message: z.string(), line: z.number().optional() })).optional(),
+    /** Delta tokens already sent on top of the injected slice. */
+    supersededTokens: z.number().optional(),
+    /** The superseded text plus this delta outweigh a fresh slice: reopening is cheaper for the agent's context. */
+    reopenRecommended: z.boolean().optional(),
   }),
 });
 

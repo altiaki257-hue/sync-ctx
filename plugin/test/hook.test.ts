@@ -16,6 +16,8 @@ const setup = (f: ReturnType<typeof makeWorkspace>, s: Partial<InjectSettings> =
   return { baseline, hook };
 };
 type Out = { appendSystemPrompt?: string[] } | undefined;
+/** The notice a fail-visible hook appends last; "" when the hook returned nothing, so a match on it fails. */
+const noticeOf = (out: unknown): string => (out as Out)?.appendSystemPrompt?.at(-1) ?? "";
 
 test("A5 fail-open: syntax error resolves fast, only a <=200 char notice, baseline error with code+line", async () => {
   const f = makeWorkspace(FIXTURE.replace("<!-- @end -->\n\n<!-- @sync: a -->", "\n\n<!-- @sync: a -->"));
@@ -48,11 +50,11 @@ test("A6 guards, precedence, order, background, oversize", async () => {
     assert.equal(await hook(mk(f, { capabilities: { appendSystemPrompt: false } })), undefined);
     assert.equal(await hook(mk(f, { metadata: {}, labels: {} })), undefined);
     assert.equal(baseline.get("ag")?.status, "none");
-    assert.equal(await hook(mk(f, { metadata: { "sync-ctx.slice": "docs/team.ctx.md#zzz" } })), undefined);
+    assert.match(noticeOf(await hook(mk(f, { metadata: { "sync-ctx.slice": "docs/team.ctx.md#zzz" } }))), /^\[sync-ctx\] not injected \(UNKNOWN_TARGET\)/);
     assert.equal(baseline.get("ag")?.status, "error");
-    assert.equal(await hook(mk(f, { cwd: other })), undefined);
-    assert.equal(await hook(mk(f, { workspaceId: "old" })), undefined);
-    assert.equal(await hook(mk(f, { workspaceId: "nope" })), undefined);
+    assert.match(noticeOf(await hook(mk(f, { cwd: other }))), /^\[sync-ctx\] not injected \(CWD_OUTSIDE_WORKSPACE\)/);
+    assert.match(noticeOf(await hook(mk(f, { workspaceId: "old" }))), /^\[sync-ctx\] not injected \(WORKSPACE_RESOLVE_FAILED\)/);
+    assert.match(noticeOf(await hook(mk(f, { workspaceId: "nope" }))), /^\[sync-ctx\] not injected \(WORKSPACE_RESOLVE_FAILED\)/);
 
     const meta = (await hook(mk(f, { metadata: { "sync-ctx.slice": SLICE }, labels: { "sync-ctx.slice": "docs/team.ctx.md#b" } }))) as Out;
     assert.ok(meta?.appendSystemPrompt?.[0]?.includes("alpha only"));
@@ -94,9 +96,9 @@ test("hook never throws, even when settings or resolver blow up", async () => {
   const f = makeWorkspace();
   try {
     const boom = createOpenBeforeHook({ resolver: { resolve: async () => { throw new Error("x"); } }, baseline: new BaselineStore(), settings: async () => ({ autoInject: true, maxInjectBytes: 1e5 }) });
-    assert.equal(await boom(mk(f)), undefined);
+    assert.match(noticeOf(await boom(mk(f))), /^\[sync-ctx\] not injected \(WORKSPACE_RESOLVE_FAILED\)/);
     const bad = createOpenBeforeHook({ resolver: f.resolver, baseline: new BaselineStore(), settings: async () => { throw new Error("x"); } });
-    assert.equal(await bad(mk(f)), undefined);
+    assert.match(noticeOf(await bad(mk(f))), /^\[sync-ctx\] not injected \(SETTINGS_UNREADABLE\)/);
     writeFileSync(f.src, FIXTURE);
     assert.deepEqual(readdirSync(f.root).sort(), ["docs"]);
   } finally {

@@ -22,8 +22,14 @@ export interface DiscoveredSource {
  * sorted, so a capped result is deterministic. Each hit is re-checked to resolve inside the root.
  */
 export function discoverSources(root: string): DiscoveredSource[] {
+  return discoverSourcesWithMeta(root).sources;
+}
+
+/** `truncated` is true when the walk stopped with entries left unvisited (MAX_FILES or MAX_ENTRIES reached). */
+export function discoverSourcesWithMeta(root: string): { sources: DiscoveredSource[]; truncated: boolean } {
   const found: DiscoveredSource[] = [];
   let seen = 0;
+  let truncated = false;
   const walk = (dir: string, depth: number): void => {
     let names: string[];
     try {
@@ -32,7 +38,10 @@ export function discoverSources(root: string): DiscoveredSource[] {
       return;
     }
     for (const name of names) {
-      if (found.length >= MAX_FILES || ++seen > MAX_ENTRIES) return;
+      if (found.length >= MAX_FILES || ++seen > MAX_ENTRIES) {
+        truncated = true;
+        return;
+      }
       const abs = path.join(dir, name);
       let st;
       try {
@@ -56,5 +65,5 @@ export function discoverSources(root: string): DiscoveredSource[] {
     }
   };
   walk(root, 0);
-  return found;
+  return { sources: found, truncated };
 }

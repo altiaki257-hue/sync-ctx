@@ -132,6 +132,7 @@ export function pillLabel(status: AgentStatus | undefined, selected: unknown): s
 
   const injected = injectedValue(status);
   const target = status.target ?? sel?.target ?? "slice";
+  if (status.status === "disabled") return hasSelection ? `${target} · auto-inject off` : null;
   if (!hasSelection && injected) return `${target} · removed next open`;
   if (hasSelection && !sel) return "slice · invalid selection";
   if (sel && status.status !== "error" && sel.value !== injected) return `${sel.target} · applies next open`;
@@ -141,7 +142,7 @@ export function pillLabel(status: AgentStatus | undefined, selected: unknown): s
     case "stale":
       return status.deltaTokens !== undefined ? `${target} · stale (+${formatTokens(status.deltaTokens)} tok)` : `${target} · stale`;
     case "error":
-      return `${target} · slice error`;
+      return `${target} · ${status.injectedSha ? "slice error" : "not injected"}`;
     case "busy":
       return `${target} · busy`;
     default:

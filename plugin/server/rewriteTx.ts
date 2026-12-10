@@ -1,4 +1,4 @@
-import { compileContext, inspectContext, rewriteDirective, writeFileAtomic, SyncCtxError, type DirectiveInfo, type InspectResult } from "sync-ctx/core";
+import { compileContext, inspectContext, rewriteDirective, writeFileAtomic, SyncCtxError, type CompileResult, type DirectiveInfo, type InspectResult } from "sync-ctx/core";
 import { PluginRpcError, fsFailure } from "./errors";
 import { toInspectOutput, type InspectOutput } from "./inspectView";
 import type { KeyedMutex } from "./mutex";
@@ -12,9 +12,21 @@ export interface ToggleRequest {
   expectRaw: string;
   tag: string;
   enabled: boolean;
+  /** Q11: write even when other directives' targets change too. */
+  allowSideEffects?: boolean;
 }
 
-export type ToggleOutcome = { status: "ok"; rawSha: string; inspect: InspectOutput } | { status: "stale"; currentSha: string };
+export interface AffectedDirective {
+  id: string;
+  openLine: number;
+  added: string[];
+  removed: string[];
+}
+
+export type ToggleOutcome =
+  | { status: "ok"; rawSha: string; inspect: InspectOutput }
+  | { status: "stale"; currentSha: string }
+  | { status: "side-effects"; ok: false; reason: "side-effects"; affected: AffectedDirective[] };
 
 export interface ToggleSeams {
   /** Test seam: runs after the candidate compiled and before the final re-read, where a concurrent writer can land. */
@@ -58,10 +70,38 @@ function findDirective(inspected: InspectResult, line: number): DirectiveInfo | 
   return inspected.directives.find((d) => d.openLine === line);
 }
 
+const isDescendant = (all: DirectiveInfo[], d: DirectiveInfo, ancestorId: string): boolean => {
+  for (let p = d.parentId; p !== null; p = all.find((x) => x.id === p)?.parentId ?? null) if (p === ancestorId) return true;
+  return false;
+};
+
+/**
+ * Q11: directives other than the edited one whose targets the edit changes, e.g. through `requires` pulling a tag
+ * into a far block. `rewriteDirective` rewrites one line in place, so directives pair up by index. A nested block
+ * that only follows its parent's toggled tag is the expected inheritance, not a side effect. Null when the
+ * directive lists no longer pair up (the candidate is then unusable).
+ */
+function sideEffects(before: InspectResult, after: InspectResult, edited: DirectiveInfo, tag: string, enabled: boolean): AffectedDirective[] | null {
+  if (before.directives.length !== after.directives.length) return null;
+  const out: AffectedDirective[] = [];
+  for (const [i, b] of before.directives.entries()) {
+    const a = after.directives[i]!;
+    if (a.openLine !== b.openLine) return null;
+    if (b.id === edited.id) continue;
+    const added = a.targets.filter((t) => !b.targets.includes(t));
+    const removed = b.targets.filter((t) => !a.targets.includes(t));
+    if (added.length + removed.length === 0) continue;
+    const onlyTag = enabled ? removed.length === 0 && added.length === 1 && added[0] === tag : added.length === 0 && removed.length === 1 && removed[0] === tag;
+    if (!(onlyTag && isDescendant(before.directives, b, edited.id))) out.push({ id: a.id, openLine: a.openLine, added, removed });
+  }
+  return out;
+}
+
 /**
  * I4: the only rewrite path. Under a per-file mutex: check the sha, build the candidate with the core's one-line
  * rewrite, prove in memory that it compiles and that the target's membership flipped (and nothing else on that
- * directive moved), re-check the sha, then swap atomically. Every early exit leaves the file untouched.
+ * directive moved), refuse (Q11) an edit that also changes other directives' targets unless the caller allowed it,
+ * re-check the sha, then swap atomically. Every early exit leaves the file untouched.
  */
 export async function toggleBlockTag(mutex: KeyedMutex, req: ToggleRequest, seams: ToggleSeams = {}): Promise<ToggleOutcome> {
   return mutex.run(req.source.abs, () => {
@@ -88,7 +128,21 @@ export async function toggleBlockTag(mutex: KeyedMutex, req: ToggleRequest, seam
     }
     const expected = wantMember ? [...dir.targets, req.tag] : without(dir.targets, req.tag);
 
+    const commit = (text: string, compiled: CompileResult, after: InspectResult): ToggleOutcome => {
+      seams.afterCompile?.();
+      const again = readSnapshotTyped(source.abs, source.rel);
+      if (again.rawSha !== req.expectSha) return { status: "stale", currentSha: again.rawSha };
+      try {
+        writeFileAtomic(source.abs, text);
+      } catch (err) {
+        throw fsFailure(err, source.rel);
+      }
+      return { status: "ok", rawSha: sha256Hex(Buffer.from(text, "utf8")), inspect: toInspectOutput(compiled, after) };
+    };
+
     let compileError: unknown;
+    // The first valid edit that also moves other blocks; used only when no candidate is free of side effects.
+    let withEffects: { text: string; compiled: CompileResult; after: InspectResult; affected: AffectedDirective[] } | undefined;
     for (const cand of candidatesFor(dir, req.tag, req.enabled)) {
       let text: string;
       try {
@@ -104,24 +158,25 @@ export async function toggleBlockTag(mutex: KeyedMutex, req: ToggleRequest, seam
       }
       const d = findDirective(after, req.line);
       if (!d || !sameSet(d.targets, expected)) continue;
+      const affected = sideEffects(inspected, after, dir, req.tag, req.enabled);
+      if (affected === null) continue;
 
-      let compiled;
+      let compiled: CompileResult;
       try {
         compiled = compileContext(source.abs, { root, sourceText: text });
       } catch (err) {
         compileError ??= err;
         continue;
       }
-      seams.afterCompile?.();
-
-      const again = readSnapshotTyped(source.abs, source.rel);
-      if (again.rawSha !== req.expectSha) return { status: "stale", currentSha: again.rawSha };
-      try {
-        writeFileAtomic(source.abs, text);
-      } catch (err) {
-        throw fsFailure(err, source.rel);
+      if (affected.length > 0) {
+        withEffects ??= { text, compiled, after, affected };
+        continue;
       }
-      return { status: "ok", rawSha: sha256Hex(Buffer.from(text, "utf8")), inspect: toInspectOutput(compiled, after) };
+      return commit(text, compiled, after);
+    }
+    if (withEffects) {
+      if (!req.allowSideEffects) return { status: "side-effects", ok: false, reason: "side-effects", affected: withEffects.affected };
+      return commit(withEffects.text, withEffects.compiled, withEffects.after);
     }
     if (compileError instanceof SyncCtxError) {
       throw new PluginRpcError("COMPILE_REJECTED", `edit rejected: ${compileError.message}`, compileError.code);
