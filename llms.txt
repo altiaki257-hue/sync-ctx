@@ -12,8 +12,7 @@
 - Deterministic output: rebuilding unchanged input is byte-identical; the manifest holds hashes, heading structure and optional `:Lx-Ly` ranges, never full prose.
 - Block deltas (`sync-ctx diff`), so mid-flight updates send only changed blocks; the Paseo plugin and the library (baseline with block text) narrow them to sha256-verified unit-level edits.
 
-## Measured on `main`, after 0.3.0 (estimated tokens)
-npm 0.3.0 still counts frontmatter and directive lines in `master`, so its `stats` shows a larger baseline and a higher saving than these figures until the next release.
+## Measured on 0.3.1 (estimated tokens)
 - 4-agent demo (`test/fixtures/demo/team.ctx.md`), against the source without frontmatter and directive lines sent to every agent: 2,176 -> 1,137 tokens (-47.7%).
 - `@include src/core/compiler.ts:outline`: 4,096 -> 320 tokens (-92.2%).
 - `@include src/core/compiler.ts#buildContext`: 4,096 -> 506 tokens (-87.6%).

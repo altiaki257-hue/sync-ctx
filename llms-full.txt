@@ -1,4 +1,4 @@
-# sync-ctx 0.3.0: complete reference
+# sync-ctx 0.3.1: complete reference
 
 > One tagged Markdown source (`*.ctx.md`) compiles into deterministic per-subagent context files (`_ctx/<target>.md`), a manifest and update deltas. Zero runtime dependencies, Node 24+, MIT. Optional Paseo plugin in `plugin/`.
 
@@ -151,8 +151,7 @@ Requires Paseo 0.20.2+; tested on Windows only. See plugin/OVERVIEW.md.
 - Caps: 512 KiB per file, 2 MiB cumulative expansion, include depth 8, no cycles.
 - Compile errors write nothing. The core has no network access. Details and private reporting: SECURITY.md.
 
-## Measured on `main`, after 0.3.0 (estimated tokens)
-npm 0.3.0 still counts frontmatter and directive lines in `master`, so its `stats` shows a larger baseline and a higher saving than these figures until the next release.
+## Measured on 0.3.1 (estimated tokens)
 
 | Case | Tokens | Saving |
 |---|---|---|

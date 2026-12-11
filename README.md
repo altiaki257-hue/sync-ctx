@@ -85,8 +85,7 @@ For unreleased `main`, install from GitHub with `npm install -g github:altiaki25
 
 **What it does:** one tagged `.ctx.md` -> deterministic per-subagent slices (`_ctx/<target>.md`); a byte-identical shared `@preamble` for prompt-cache prefix hits with model-aware thresholds; `@include path:outline` (MD/TS/JS/Py) and `@include path#symbol`; block-level update deltas (`sync-ctx diff`), narrowed to sha256-verified unit edits in the library and the optional thin Paseo plugin (auto-injection and a 1-tap queued `Send delta`); a read-only `audit` for token hotspots.
 
-**Measured on `main`, after 0.3.0** (estimated tokens; `npm test` prints the demo, outline and delta figures):
-npm 0.3.0 still counts frontmatter and directive lines in `master`, so its `stats` shows a larger baseline and a higher saving than these figures until the next release.
+**Measured on 0.3.1** (estimated tokens; `npm test` prints the demo, outline and delta figures):
 - 4-agent demo brief (`test/fixtures/demo/team.ctx.md`): **47.7% fewer input tokens** (2,176 -> 1,137 tok) than sending every agent the whole source without its frontmatter and directive lines.
 - Structural outline (`@include src/core/compiler.ts:outline`): **92.2% fewer tokens** (4,096 -> 320 tok).
 - Exact symbol slice (`@include src/core/compiler.ts#buildContext`): **87.6% fewer tokens** (4,096 -> 506 tok, byte-exact verbatim leaf; `stats --no-header`).
@@ -186,8 +185,6 @@ sync-ctx stats team.ctx.md --cache    # + preamble prefix tree, move suggestions
 sync-ctx audit team.ctx.md            # read-only: hotspots, duplicates, unused groups, dead blocks, :Lx-Ly drift
   --out <dir> --root <dir> --json --no-compact --no-header --strict --relax-budgets
 ```
-
-npm 0.3.0 still counts frontmatter and directive lines in `master`, so its `stats` shows a larger baseline and a higher saving than these figures until the next release.
 
 ```text
 $ sync-ctx stats test/fixtures/demo/team.ctx.md
